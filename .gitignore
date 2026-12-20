@@ -23,10 +23,10 @@ infra/*/.env.local
 !**/.env.example
 
 # Local uploads & runtime data
-uploads/
-storage/
-apps/api/uploads/
-apps/api/storage/
+/uploads/
+/storage/
+/apps/api/uploads/
+/apps/api/storage/
 
 # Logs
 logs/

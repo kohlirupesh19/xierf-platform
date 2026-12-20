@@ -1,8 +1,10 @@
 node_modules
 .next
 dist
-storage
-uploads
+/storage
+/uploads
+/apps/api/storage
+/apps/api/uploads
 *.log
 *.tsbuildinfo
 .env
