@@ -11,67 +11,90 @@ import {
 } from '@ijfma/shared-types';
 
 interface NavDropdownGroup {
-  id: 'journals' | 'services' | 'policies' | 'about';
+  id: 'about' | 'journals' | 'policies' | 'initiatives';
   label: string;
   items: Array<{ label: string; href: string }>;
 }
 
+// Journal-specific policies belong exclusively on /journals/[slug]/policies/[policySlug].
+const JOURNAL_ONLY_POLICY_SLUGS = new Set([
+  'about-the-journal',
+  'journal-information',
+  'editorial-board',
+  'publication-ethics',
+  'peer-review-policy',
+  'plagiarism-policy',
+  'research-integrity',
+  'research-misconduct',
+  'authorship-and-contributions',
+  'conflict-of-interest',
+  'retraction-and-corrections',
+  'complaints-and-appeals',
+  'ai-use-and-disclosure-policy',
+  'data-availability-and-reproducibility',
+  'human-and-animal-research-ethics',
+  'informed-consent',
+  'copyright-and-licensing',
+  'open-access-policy',
+  'author-guidelines',
+  'manuscript-preparation',
+  'publication-workflow',
+  'faq',
+]);
+
 function buildDropdownGroups(pages: PublicPageNavItem[]): NavDropdownGroup[] {
-  const EXCLUDED_GLOBAL_POLICY_SLUGS = new Set([
-    'about-the-journal',
-    'journal-information',
-    'editorial-board',
-  ]);
+  const commonPolicyPages = pages
+    .filter(
+      (p) =>
+        (p.category === 'POLICY' || p.category === 'GENERAL') &&
+        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
+    )
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
+    .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
 
-  const byCat = (cat: PublicPageNavItem['category']) =>
-    pages
-      .filter((p) => p.category === cat && !EXCLUDED_GLOBAL_POLICY_SLUGS.has(p.slug))
-      .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
-      .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
-
-  const ethicsPages = byCat('ETHICS');
-  const policyPages = byCat('POLICY');
-  const authorPages = byCat('AUTHOR');
-
-  const journalsItems = [
-    { label: 'Active Journals', href: '/journals' },
-    { label: 'Compare Journals', href: '/journals/compare' },
-    { label: 'Calls for Papers', href: '/calls-for-papers' },
-    { label: 'Special Issues', href: '/special-issues' },
-    { label: 'Latest Articles', href: '/articles' },
-  ];
-
-  const servicesItems = [
-    { label: 'Propose a Journal', href: '/contact' },
-    { label: 'Propose a Special Issue', href: '/contact' },
-    ...(authorPages.length > 0
-      ? authorPages
-      : [{ label: 'Author Guidelines', href: '/author-guidelines' }]),
-    { label: 'APC & Publication Charges', href: '/apc' },
-    { label: 'Search Repository', href: '/search' },
-  ];
-
-  const policyItems = [...ethicsPages, ...policyPages];
-
-  const aboutItems = [
-    { label: 'About XIERF', href: '/about' },
-    { label: 'Research Disciplines', href: '/aim-and-scope' },
-    { label: 'Blogs', href: '/blogs' },
-    { label: 'Contact Us', href: '/contact' },
+  const fallbackPolicies = [
+    { label: 'Privacy Policy', href: '/policies/privacy-policy' },
+    { label: 'Disclaimer & Terms', href: '/policies/disclaimer' },
   ];
 
   return [
-    { id: 'journals', label: 'Journals', items: journalsItems },
-    { id: 'services', label: 'Services', items: servicesItems },
+    {
+      id: 'about',
+      label: 'About XIERF',
+      items: [
+        { label: 'Overview', href: '/about' },
+        { label: 'Vision & Mission', href: '/about#vision' },
+        { label: 'Core Values', href: '/about#values' },
+        { label: 'Our Activities', href: '/about#activities' },
+        { label: 'Governance', href: '/about#governance' },
+      ],
+    },
+    {
+      id: 'journals',
+      label: 'Journals',
+      items: [
+        { label: 'Journal Directory', href: '/journals' },
+        { label: 'Compare Journals', href: '/journals/compare' },
+        { label: 'Calls for Papers', href: '/calls-for-papers' },
+        { label: 'Special Issues', href: '/special-issues' },
+        { label: 'Latest Articles', href: '/articles' },
+      ],
+    },
     {
       id: 'policies',
       label: 'Policies',
-      items:
-        policyItems.length > 0
-          ? policyItems
-          : [{ label: 'Publication Ethics', href: '/policies/publication-ethics' }],
+      items: commonPolicyPages.length > 0 ? commonPolicyPages : fallbackPolicies,
     },
-    { id: 'about', label: 'About', items: aboutItems },
+    {
+      id: 'initiatives',
+      label: 'Initiatives',
+      items: [
+        { label: 'All Initiatives', href: '/initiatives' },
+        { label: 'News & Events', href: '/news' },
+        { label: 'Calls for Papers', href: '/calls-for-papers' },
+        { label: 'Special Issues', href: '/special-issues' },
+      ],
+    },
   ];
 }
 
@@ -133,8 +156,9 @@ export function JournalHeader({
   }, [searchOpen]);
 
   const isNavItemActive = (href: string) => {
-    if (href === '/') return pathname === '/';
-    return pathname === href || pathname.startsWith(`${href}/`);
+    const baseHref = href.split('#')[0];
+    if (baseHref === '/') return pathname === '/';
+    return pathname === baseHref || pathname.startsWith(`${baseHref}/`);
   };
 
   function handleSearchSubmit(e: React.FormEvent) {
@@ -151,33 +175,10 @@ export function JournalHeader({
         scrolled ? 'shadow-[0_6px_20px_rgba(5,5,5,0.06)]' : ''
       }`}
     >
-      {/* Crisp Dark Utility Strip */}
-      <div className="bg-[#050505] text-[#F6F6F6]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 font-sans text-[12px] sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[#D4D4D4]">
-            <span className="inline-flex items-center gap-1.5 font-bold tracking-[0.04em] text-[#FFFFFF]">
-              <span className="h-2 w-2 rounded-full bg-[#D8FD34]" aria-hidden="true" />
-              XIERF
-            </span>
-            <span className="text-[#525252]" aria-hidden="true">|</span>
-            <span className="hidden md:inline">Excellence, Innovation, Education, Research and Future</span>
-            <span className="md:hidden">Academic Publishing</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <Link href="/journals/compare" className="hidden text-[#D4D4D4] transition-colors hover:text-[#D8FD34] sm:inline">
-              Compare Journals
-            </Link>
-            <Link href="/contact" className="font-medium text-[#D8FD34] hover:underline">
-              Contact Us
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Header Row */}
+      {/* Main Header Row (top black publisher banner intentionally removed) */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex min-h-[4.5rem] items-center justify-between gap-4 py-2.5 lg:py-3">
-          {/* Left: XIERF Publisher Logo (dark on light) */}
+          {/* Left: XIERF Logo */}
           <Link
             href="/"
             className="group flex min-w-0 items-center gap-3 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#050505] focus-visible:ring-offset-2"
@@ -208,7 +209,7 @@ export function JournalHeader({
             </div>
           </Link>
 
-          {/* Right: Search Toggle + Neon-Lime Pill CTA + Mobile Menu Button */}
+          {/* Right: Search Toggle + Browse Journals CTA + Mobile Menu */}
           <div className="flex shrink-0 items-center gap-2.5">
             <button
               type="button"
@@ -241,7 +242,7 @@ export function JournalHeader({
           </div>
         </div>
 
-        {/* Desktop Multi-Journal Navigation Row */}
+        {/* Desktop Primary Navigation: HOME | ABOUT XIERF | JOURNALS | POLICIES | BLOGS | INITIATIVES | CONTACT */}
         <nav aria-label="Primary" className="hidden border-t border-[#F0F0F0] lg:flex lg:items-center lg:justify-between">
           <ul className="flex items-center gap-1 py-1.5">
             <li>
@@ -258,7 +259,7 @@ export function JournalHeader({
               </Link>
             </li>
 
-            {dropdownGroups.slice(0, 1).map((group) => {
+            {dropdownGroups.slice(0, 3).map((group) => {
               const isOpen = openMenu === group.id;
               const isGroupActive = group.items.some((i) => isNavItemActive(i.href));
               return (
@@ -291,9 +292,8 @@ export function JournalHeader({
                         <li key={item.href}>
                           <Link
                             href={item.href}
-                            aria-current={isNavItemActive(item.href) ? 'page' : undefined}
                             className={`block rounded-[8px] px-3.5 py-2 font-sans text-[14px] transition-colors ${
-                              isNavItemActive(item.href)
+                              pathname === item.href
                                 ? 'bg-[#D8FD34] font-bold text-[#050505]'
                                 : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
                             }`}
@@ -310,20 +310,6 @@ export function JournalHeader({
 
             <li>
               <Link
-                href="/news"
-                aria-current={isNavItemActive('/news') ? 'page' : undefined}
-                className={`inline-flex items-center rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
-                  isNavItemActive('/news')
-                    ? 'bg-[#050505] font-bold text-[#D8FD34]'
-                    : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
-                }`}
-              >
-                News &amp; Events
-              </Link>
-            </li>
-
-            <li>
-              <Link
                 href="/blogs"
                 aria-current={isNavItemActive('/blogs') ? 'page' : undefined}
                 className={`inline-flex items-center rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
@@ -336,7 +322,7 @@ export function JournalHeader({
               </Link>
             </li>
 
-            {dropdownGroups.slice(1).map((group) => {
+            {dropdownGroups.slice(3).map((group) => {
               const isOpen = openMenu === group.id;
               const isGroupActive = group.items.some((i) => isNavItemActive(i.href));
               return (
@@ -363,15 +349,14 @@ export function JournalHeader({
                   {isOpen && (
                     <ul
                       id={`nav-dropdown-${group.id}`}
-                      className="absolute left-0 top-full z-50 mt-1 max-h-[75vh] min-w-[17rem] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-[#FFFFFF] p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)]"
+                      className="absolute left-0 top-full z-50 mt-1 max-h-[75vh] min-w-[16rem] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-[#FFFFFF] p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)]"
                     >
                       {group.items.map((item) => (
                         <li key={item.href}>
                           <Link
                             href={item.href}
-                            aria-current={isNavItemActive(item.href) ? 'page' : undefined}
                             className={`block rounded-[8px] px-3.5 py-2 font-sans text-[14px] transition-colors ${
-                              isNavItemActive(item.href)
+                              pathname === item.href
                                 ? 'bg-[#D8FD34] font-bold text-[#050505]'
                                 : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
                             }`}
@@ -465,7 +450,6 @@ export function JournalHeader({
                 </div>
               );
             })}
-            <Link href="/news" className="block py-3 font-sans text-sm font-semibold text-[#050505]">News &amp; Events</Link>
             <Link href="/blogs" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Blogs</Link>
             <Link href="/contact" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Contact</Link>
             <div className="py-4">

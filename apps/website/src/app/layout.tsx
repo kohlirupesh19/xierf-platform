@@ -56,12 +56,24 @@ export default async function RootLayout({
     listPublishedPages(),
   ]);
 
+  const orgJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'XIERF — Excellence, Innovation, Education, Research and Future',
+    url: SITE_URL,
+    logo: `${SITE_URL}/images/branding/xierf-logo.svg`,
+  };
+
   return (
     <html
       lang="en"
       className={`${outfit.variable} ${displayFont.variable}`}
     >
       <body className="flex min-h-screen flex-col bg-[#FFFFFF] text-[#050505] antialiased selection:bg-[#D8FD34] selection:text-[#050505]">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-[#D8FD34] focus:px-5 focus:py-2.5 focus:font-sans focus:text-sm focus:font-bold focus:text-[#050505]"

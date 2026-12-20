@@ -11,10 +11,30 @@ import {
 } from '@ijfma/shared-types';
 import { Breadcrumbs, type BreadcrumbItem } from './Breadcrumbs';
 
-const EXCLUDED_GLOBAL_POLICY_SLUGS = new Set([
+// Journal-specific editorial policies stay inside /journals/[slug]/policies/[policySlug].
+const JOURNAL_ONLY_POLICY_SLUGS = new Set([
   'about-the-journal',
   'journal-information',
   'editorial-board',
+  'publication-ethics',
+  'peer-review-policy',
+  'plagiarism-policy',
+  'research-integrity',
+  'research-misconduct',
+  'authorship-and-contributions',
+  'conflict-of-interest',
+  'retraction-and-corrections',
+  'complaints-and-appeals',
+  'ai-use-and-disclosure-policy',
+  'data-availability-and-reproducibility',
+  'human-and-animal-research-ethics',
+  'informed-consent',
+  'copyright-and-licensing',
+  'open-access-policy',
+  'author-guidelines',
+  'manuscript-preparation',
+  'publication-workflow',
+  'faq',
 ]);
 
 export function PolicyLayout({
@@ -34,33 +54,44 @@ export function PolicyLayout({
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const byCat = (cat: PublicPageNavItem['category']) =>
-    pages
-      .filter((p) => p.category === cat && !EXCLUDED_GLOBAL_POLICY_SLUGS.has(p.slug))
-      .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
-      .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
+  const commonPolicies = pages
+    .filter(
+      (p) =>
+        (p.category === 'POLICY' || p.category === 'GENERAL') &&
+        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
+    )
+    .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
+    .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
 
   const groups: Array<{ heading: string; links: Array<{ label: string; href: string }> }> = [
     {
       heading: 'About XIERF',
       links: [
-        { label: 'About XIERF', href: '/about' },
-        { label: 'Research Disciplines', href: '/aim-and-scope' },
-        { label: 'Blogs', href: '/blogs' },
-        { label: 'News & Events', href: '/news' },
-        { label: 'Contact Us', href: '/contact' },
+        { label: 'Overview', href: '/about' },
+        { label: 'Vision & Mission', href: '/about#vision' },
+        { label: 'Core Values', href: '/about#values' },
+        { label: 'Our Activities', href: '/about#activities' },
+        { label: 'Governance', href: '/about#governance' },
+        { label: 'Contact', href: '/contact' },
       ],
     },
     {
-      heading: 'Common Policies & Ethics',
-      links: [...byCat('ETHICS'), ...byCat('POLICY')],
+      heading: 'Common Policies',
+      links:
+        commonPolicies.length > 0
+          ? commonPolicies
+          : [
+              { label: 'Privacy Policy', href: '/policies/privacy-policy' },
+              { label: 'Disclaimer & Terms', href: '/policies/disclaimer' },
+            ],
     },
     {
-      heading: 'For Authors',
+      heading: 'Platform',
       links: [
-        ...(byCat('AUTHOR').length > 0 ? byCat('AUTHOR') : [{ label: 'Author Guidelines', href: '/author-guidelines' }]),
-        { label: 'Submission Process', href: '/submission' },
-        { label: 'Article Processing Charges', href: '/apc' },
+        { label: 'Journals', href: '/journals' },
+        { label: 'Blogs', href: '/blogs' },
+        { label: 'Initiatives', href: '/initiatives' },
+        { label: 'News & Events', href: '/news' },
       ],
     },
   ];
@@ -103,7 +134,6 @@ export function PolicyLayout({
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-      {/* Breadcrumb & Compact Document Header */}
       <div className="mb-8 border-b border-[#E5E5E5] pb-6">
         <Breadcrumbs items={breadcrumbs} />
         <div className="mt-3 flex flex-col justify-between gap-4 md:flex-row md:items-end">
@@ -119,13 +149,12 @@ export function PolicyLayout({
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2 font-sans text-[11px] font-bold uppercase tracking-[0.05em]">
             <span className="rounded-full bg-[#050505] px-3.5 py-1 text-[#D8FD34]">
-              XIERF Publisher
+              XIERF Organization
             </span>
           </div>
         </div>
       </div>
 
-      {/* Mobile Sidebar Disclosure */}
       <div className="mb-6 lg:hidden">
         <button
           type="button"
@@ -146,7 +175,6 @@ export function PolicyLayout({
         )}
       </div>
 
-      {/* Two-Column Documentation Layout */}
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-12">
         <aside className="hidden w-[260px] shrink-0 lg:sticky lg:top-24 lg:block">
           {renderSidebarLinks()}

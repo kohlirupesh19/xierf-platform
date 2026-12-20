@@ -18,6 +18,7 @@ import {
   listCallsForPapers,
   listPublicJournals,
   listPublishedArticles,
+  listPublishedBlogs,
   listSpecialIssues,
 } from '@/lib/api';
 import { ArticleListItem } from '@/components/ArticleListItem';
@@ -26,7 +27,7 @@ import { AnnouncementImage } from '@/components/AnnouncementImage';
 export const dynamic = 'force-dynamic';
 
 export default async function XierfHomePage() {
-  const [publisher, journalsRes, latestArticles, calls, specialIssues, announcements] =
+  const [publisher, journalsRes, latestArticles, calls, specialIssues, announcements, latestBlogs] =
     await Promise.all([
       getPublisher(),
       listPublicJournals({ limit: '16' }),
@@ -34,6 +35,7 @@ export default async function XierfHomePage() {
       listCallsForPapers(),
       listSpecialIssues(),
       getAnnouncements(4),
+      listPublishedBlogs(3),
     ]);
 
   const stats = publisher?.stats ?? {
@@ -62,7 +64,7 @@ export default async function XierfHomePage() {
           <div className="space-y-6 lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#050505]/15 bg-[#F6F6F6] px-4 py-1.5 font-sans text-[12px] font-medium uppercase tracking-[0.04em] text-[#050505]">
               <span className="h-2 w-2 rounded-full bg-[#D8FD34] ring-1 ring-[#050505]" aria-hidden="true" />
-              <span>XIERF &middot; Published by Xilvora Ink Pvt Ltd</span>
+              <span>XIERF &middot; Academic Publishing Platform</span>
             </div>
 
             <h1 className="font-display text-[40px] font-medium leading-[1.1] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[55.2px] lg:text-[60px] lg:leading-[70px]">
@@ -431,7 +433,71 @@ export default async function XierfHomePage() {
         </div>
       </section>
 
-      {/* 6. News & Events (when present) */}
+      {/* 6. Latest Blogs (when present) */}
+      {latestBlogs.length > 0 && (
+        <section aria-labelledby="latest-blogs-heading" className="border-b border-[#E5E5E5] bg-[#FFFFFF] py-20 lg:py-24">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="font-sans text-[12px] font-bold uppercase tracking-[0.04em] text-[#5F7200]">
+                  Insights &amp; Updates
+                </p>
+                <h2 id="latest-blogs-heading" className="mt-1 font-display text-[36px] font-medium leading-[1.15] text-[#050505] sm:text-[48px] sm:leading-[55.2px]">
+                  Latest XIERF Blogs
+                </h2>
+              </div>
+              <Link href="/blogs" className="atomato-btn-link">
+                <span>View All Blogs</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+              {latestBlogs.map((post) => (
+                <Link
+                  key={post.id}
+                  href={`/blogs/${post.slug}`}
+                  className="atomato-card group flex flex-col justify-between overflow-hidden p-0 transition hover:-translate-y-0.5 hover:border-[#050505]"
+                >
+                  <div>
+                    {post.coverImageUrl && (
+                      <img
+                        src={post.coverImageUrl}
+                        alt={post.title}
+                        loading="lazy"
+                        className="aspect-[16/9] w-full border-b border-[#E5E5E5] object-cover"
+                      />
+                    )}
+                    <div className="space-y-2 p-5">
+                      <div className="flex flex-wrap items-center gap-2 font-sans text-[11px] font-medium uppercase tracking-[0.04em]">
+                        {post.category && (
+                          <span className="rounded-full bg-[#050505] px-2.5 py-0.5 text-[#D8FD34]">
+                            {post.category}
+                          </span>
+                        )}
+                        <span className="text-[#525252]">{formatDate(post.publishedAt)}</span>
+                      </div>
+                      <h3 className="font-display text-lg font-medium leading-snug text-[#050505] group-hover:underline">
+                        {post.title}
+                      </h3>
+                      {post.excerpt && (
+                        <p className="font-body text-sm text-[#525252] line-clamp-3">{post.excerpt}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#F0F0F0] px-5 py-3 font-sans text-xs">
+                    <span className="text-[#525252]">{post.authorName || 'XIERF Team'}</span>
+                    <span className="inline-flex items-center gap-1 font-bold text-[#050505]">
+                      Read <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 7. News & Events (when present) */}
       {announcements.length > 0 && (
         <section className="bg-[#FFFFFF] py-20 lg:py-24">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

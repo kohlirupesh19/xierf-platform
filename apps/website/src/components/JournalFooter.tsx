@@ -6,6 +6,31 @@ import {
 } from '@ijfma/shared-types';
 import { CookieSettingsButton } from './CookieSettingsButton';
 
+const JOURNAL_ONLY_POLICY_SLUGS = new Set([
+  'about-the-journal',
+  'journal-information',
+  'editorial-board',
+  'publication-ethics',
+  'peer-review-policy',
+  'plagiarism-policy',
+  'research-integrity',
+  'research-misconduct',
+  'authorship-and-contributions',
+  'conflict-of-interest',
+  'retraction-and-corrections',
+  'complaints-and-appeals',
+  'ai-use-and-disclosure-policy',
+  'data-availability-and-reproducibility',
+  'human-and-animal-research-ethics',
+  'informed-consent',
+  'copyright-and-licensing',
+  'open-access-policy',
+  'author-guidelines',
+  'manuscript-preparation',
+  'publication-workflow',
+  'faq',
+]);
+
 export function JournalFooter({
   settings,
   pages = [],
@@ -15,8 +40,12 @@ export function JournalFooter({
 }) {
   const year = new Date().getFullYear();
   const socialEntries = Object.entries(settings.socialLinks || {}).filter(([, url]) => Boolean(url));
-  const policyFooterPages = pages
-    .filter((p) => p.category === 'POLICY' || p.category === 'GENERAL')
+  const commonPolicyPages = pages
+    .filter(
+      (p) =>
+        (p.category === 'POLICY' || p.category === 'GENERAL') &&
+        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
+    )
     .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title));
 
   return (
@@ -28,7 +57,7 @@ export function JournalFooter({
             <Link href="/" className="inline-block">
               <img
                 src="/images/branding/xierf-logo.svg"
-                alt="XIERF Academic Publishing"
+                alt="XIERF"
                 width={420}
                 height={100}
                 loading="lazy"
@@ -37,34 +66,42 @@ export function JournalFooter({
               />
             </Link>
             <p className="max-w-md font-body text-[14px] leading-[21px] text-[#525252]">
-              <strong className="font-semibold text-[#050505]">XIERF</strong> — Excellence, Innovation, Education, Research and Future. An international multi-journal academic publishing platform supporting peer-reviewed scholarly journals, structured metadata, and transparent editorial standards.
+              <strong className="font-semibold text-[#050505]">XIERF</strong> — Excellence, Innovation, Education, Research and Future. An international academic and research organization supporting peer-reviewed journals, scholarly blogs, and institutional initiatives.
             </p>
-            <div className="space-y-1 pt-1 font-sans text-[12px] text-[#525252]">
-              <p>
-                Publisher: <strong className="font-semibold text-[#050505]">Xilvora Ink Pvt Ltd</strong>
+            {(settings.editorialEmail || settings.journalEmail) && (
+              <p className="font-sans text-[12px] text-[#525252]">
+                Contact:{' '}
+                <a
+                  href={`mailto:${settings.editorialEmail || settings.journalEmail}`}
+                  className="font-medium text-[#050505] underline decoration-[#D8FD34] decoration-2 underline-offset-4"
+                >
+                  {settings.editorialEmail || settings.journalEmail}
+                </a>
               </p>
-              {(settings.editorialEmail || settings.journalEmail) && (
-                <p>
-                  Editorial Office:{' '}
-                  <a
-                    href={`mailto:${settings.editorialEmail || settings.journalEmail}`}
-                    className="font-medium text-[#050505] underline decoration-[#D8FD34] decoration-2 underline-offset-4"
-                  >
-                    {settings.editorialEmail || settings.journalEmail}
-                  </a>
-                </p>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Right Directory Columns */}
           <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:col-span-7">
             <div className="space-y-3">
               <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.04em] text-[#050505]">
+                About XIERF
+              </h2>
+              <ul className="space-y-2 font-body text-[14px] text-[#525252]">
+                <li><Link href="/about" className="hover:text-[#050505] hover:underline">Overview</Link></li>
+                <li><Link href="/about#vision" className="hover:text-[#050505] hover:underline">Vision &amp; Mission</Link></li>
+                <li><Link href="/about#values" className="hover:text-[#050505] hover:underline">Core Values</Link></li>
+                <li><Link href="/about#activities" className="hover:text-[#050505] hover:underline">Our Activities</Link></li>
+                <li><Link href="/about#governance" className="hover:text-[#050505] hover:underline">Governance</Link></li>
+              </ul>
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.04em] text-[#050505]">
                 Journals
               </h2>
               <ul className="space-y-2 font-body text-[14px] text-[#525252]">
-                <li><Link href="/journals" className="hover:text-[#050505] hover:underline">Active Journals</Link></li>
+                <li><Link href="/journals" className="hover:text-[#050505] hover:underline">Journal Directory</Link></li>
                 <li><Link href="/journals/compare" className="hover:text-[#050505] hover:underline">Compare Journals</Link></li>
                 <li><Link href="/calls-for-papers" className="hover:text-[#050505] hover:underline">Calls for Papers</Link></li>
                 <li><Link href="/special-issues" className="hover:text-[#050505] hover:underline">Special Issues</Link></li>
@@ -74,27 +111,14 @@ export function JournalFooter({
 
             <div className="space-y-3">
               <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.04em] text-[#050505]">
-                Services
+                Explore
               </h2>
               <ul className="space-y-2 font-body text-[14px] text-[#525252]">
-                <li><Link href="/author-guidelines" className="hover:text-[#050505] hover:underline">Author Guidelines</Link></li>
-                <li><Link href="/manuscript-preparation" className="hover:text-[#050505] hover:underline">Manuscript Preparation</Link></li>
-                <li><Link href="/apc" className="hover:text-[#050505] hover:underline">APC &amp; Charges</Link></li>
-                <li><Link href="/policies/publication-ethics" className="hover:text-[#050505] hover:underline">Publication Policies</Link></li>
-                <li><Link href="/search" className="hover:text-[#050505] hover:underline">Search Repository</Link></li>
-              </ul>
-            </div>
-
-            <div className="space-y-3">
-              <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.04em] text-[#050505]">
-                About XIERF
-              </h2>
-              <ul className="space-y-2 font-body text-[14px] text-[#525252]">
-                <li><Link href="/about" className="hover:text-[#050505] hover:underline">About XIERF</Link></li>
-                <li><Link href="/news" className="hover:text-[#050505] hover:underline">News &amp; Events</Link></li>
                 <li><Link href="/blogs" className="hover:text-[#050505] hover:underline">Blogs</Link></li>
-                <li><Link href="/aim-and-scope" className="hover:text-[#050505] hover:underline">Research Disciplines</Link></li>
-                <li><Link href="/contact" className="hover:text-[#050505] hover:underline">Contact Us</Link></li>
+                <li><Link href="/initiatives" className="hover:text-[#050505] hover:underline">Initiatives</Link></li>
+                <li><Link href="/news" className="hover:text-[#050505] hover:underline">News &amp; Events</Link></li>
+                <li><Link href="/search" className="hover:text-[#050505] hover:underline">Search</Link></li>
+                <li><Link href="/contact" className="hover:text-[#050505] hover:underline">Contact</Link></li>
               </ul>
               {socialEntries.length > 0 && (
                 <div className="flex flex-wrap gap-3 pt-1 font-sans text-[12px]">
@@ -115,14 +139,14 @@ export function JournalFooter({
           </div>
         </div>
 
-        {/* Bottom Legal & License Row */}
+        {/* Bottom Common Policies Row */}
         <div className="flex flex-col items-start justify-between gap-4 pt-6 font-sans text-[12px] text-[#525252] sm:flex-row sm:items-center">
           <p>
-            &copy; {year} XIERF (Excellence, Innovation, Education, Research and Future) &middot; Published by Xilvora Ink Pvt Ltd. Individual journal policies and licenses apply per journal.
+            &copy; {year} XIERF — Excellence, Innovation, Education, Research and Future. All rights reserved.
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
-            {policyFooterPages.length > 0 ? (
-              policyFooterPages.map((p) => (
+            {commonPolicyPages.length > 0 ? (
+              commonPolicyPages.map((p) => (
                 <Link
                   key={p.id}
                   href={getPublicPageHref(p.slug)}
@@ -134,9 +158,7 @@ export function JournalFooter({
             ) : (
               <>
                 <Link href="/policies/privacy-policy" className="hover:text-[#050505] hover:underline">Privacy Policy</Link>
-                <Link href="/policies/copyright-and-licensing" className="hover:text-[#050505] hover:underline">Copyright &amp; Licensing</Link>
-                <Link href="/policies/open-access-policy" className="hover:text-[#050505] hover:underline">Open Access Policy</Link>
-                <Link href="/policies/disclaimer" className="hover:text-[#050505] hover:underline">Disclaimer</Link>
+                <Link href="/policies/disclaimer" className="hover:text-[#050505] hover:underline">Disclaimer &amp; Terms</Link>
               </>
             )}
             <CookieSettingsButton />
