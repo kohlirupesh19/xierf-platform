@@ -1,0 +1,113 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { DashboardShell } from '@/components/DashboardShell';
+import { useJournal } from '@/components/JournalContext';
+import { StatusBadge } from '@/components/StatusBadge';
+import { apiRequest, ApiError } from '@/lib/api';
+
+export default function SpecialIssuesAdminPage() {
+  const { selectedJournalId } = useJournal();
+  const [items, setItems] = useState<any[]>([]);
+  const [journals, setJournals] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ journalId: '', title: '', slug: '', guestEditors: '', description: '', submissionDeadline: '', submissionUrl: '', status: 'DRAFT' });
+
+  async function load() {
+    const qs = selectedJournalId ? `?journalId=${encodeURIComponent(selectedJournalId)}` : '';
+    const [si, js] = await Promise.all([
+      apiRequest<{ data: any[] }>(`/admin/special-issues${qs}`),
+      apiRequest<{ data: any[] }>('/admin/journals'),
+    ]);
+    setItems(si.data);
+    setJournals(js.data);
+    const targetJournal = selectedJournalId || js.data[0]?.id || '';
+    if (targetJournal) setForm((p) => ({ ...p, journalId: targetJournal }));
+  }
+
+  useEffect(() => {
+    void load().catch((e) => setError(e instanceof ApiError ? e.message : 'Failed to load'));
+  }, [selectedJournalId]);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiRequest('/admin/special-issues', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          guestEditors: form.guestEditors || null,
+          description: form.description || null,
+          submissionDeadline: form.submissionDeadline || null,
+          submissionUrl: form.submissionUrl || null,
+        }),
+      });
+      setCreating(false);
+      setForm({ journalId: journals[0]?.id || '', title: '', slug: '', guestEditors: '', description: '', submissionDeadline: '', submissionUrl: '', status: 'DRAFT' });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Create failed');
+    }
+  }
+
+  async function handleDelete(id: string) {
+    await apiRequest(`/admin/special-issues/${id}`, { method: 'DELETE' });
+    await load();
+  }
+
+  return (
+    <DashboardShell
+      title="Special Issues"
+      breadcrumb="Multi-Journal Portfolio"
+      actions={
+        <button type="button" onClick={() => setCreating((v) => !v)} className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3.5 py-2 text-xs font-semibold text-white">
+          <Plus className="h-3.5 w-3.5" /> New Special Issue
+        </button>
+      }
+    >
+      {error && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+      {creating && (
+        <form onSubmit={handleCreate} className="mb-6 grid grid-cols-1 gap-3 rounded border border-border-hairline bg-white p-5 sm:grid-cols-2">
+          <select required value={form.journalId} onChange={(e) => setForm({ ...form, journalId: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-sm">
+            {journals.map((j) => <option key={j.id} value={j.id}>{j.acronym} — {j.name}</option>)}
+          </select>
+          <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-sm">
+            <option value="DRAFT">Draft</option>
+            <option value="PUBLISHED">Published</option>
+            <option value="CLOSED">Closed</option>
+          </select>
+          <input required placeholder="Special issue title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-sm" />
+          <input required placeholder="url-slug" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase() })} className="rounded border border-slate-300 px-3 py-2 text-sm font-mono" />
+          <input placeholder="Guest editors" value={form.guestEditors} onChange={(e) => setForm({ ...form, guestEditors: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-sm" />
+          <input type="date" value={form.submissionDeadline} onChange={(e) => setForm({ ...form, submissionDeadline: e.target.value })} className="rounded border border-slate-300 px-3 py-2 text-sm" />
+          <input type="url" placeholder="Submission URL (optional)" value={form.submissionUrl} onChange={(e) => setForm({ ...form, submissionUrl: e.target.value })} className="sm:col-span-2 rounded border border-slate-300 px-3 py-2 text-sm" />
+          <textarea rows={2} placeholder="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="sm:col-span-2 rounded border border-slate-300 px-3 py-2 text-sm" />
+          <div className="sm:col-span-2 flex justify-end gap-2">
+            <button type="button" onClick={() => setCreating(false)} className="rounded border border-slate-300 px-3 py-1.5 text-xs">Cancel</button>
+            <button type="submit" className="rounded bg-navy-900 px-4 py-1.5 text-xs font-semibold text-white">Save</button>
+          </div>
+        </form>
+      )}
+      <div className="divide-y divide-border-hairline rounded border border-border-hairline bg-white">
+        {items.length === 0 ? (
+          <p className="p-8 text-center text-sm text-ink-muted">No special issues created yet.</p>
+        ) : (
+          items.map((item) => (
+            <div key={item.id} className="flex items-center justify-between gap-4 p-4">
+              <div>
+                <p className="text-xs font-semibold text-ink-muted">{item.journal?.acronym} — {item.title}</p>
+                <div className="mt-1"><StatusBadge status={item.status} /></div>
+              </div>
+              <button type="button" onClick={() => void handleDelete(item.id)} className="rounded border border-red-200 p-1.5 text-red-700 hover:bg-red-50">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+    </DashboardShell>
+  );
+}

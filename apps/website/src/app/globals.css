@@ -1,0 +1,335 @@
+@import "tailwindcss";
+
+:root {
+  /* Atomato Light Design Tokens */
+  --atomato-primary: #D8FD34;
+  --atomato-primary-60: #D8FD3499;
+  --atomato-primary-30: #D8FD344D;
+  --atomato-secondary: #F6F6F6;
+  --atomato-tertiary: #050505;
+  --atomato-neutral: #303030;
+  --atomato-surface: #FFFFFF;
+  --atomato-surface-95: #F7F7F7;
+  --atomato-surface-10: #191919;
+  --atomato-on-surface: #050505;
+  --atomato-error: #FF3B30;
+  --atomato-border: #E5E5E5;
+
+  /* Compatibility aliases for existing semantic variables */
+  --ijfma-navy-primary: #050505;
+  --ijfma-navy-deep: #050505;
+  --ijfma-navy-secondary: #191919;
+  --ijfma-accent-blue: #050505;
+  --ijfma-gold: #D8FD34;
+  --ijfma-gold-muted: #F6F6F6;
+  --ijfma-bg-canvas: #FFFFFF;
+  --ijfma-bg-secondary: #F7F7F7;
+  --ijfma-bg-muted: #F6F6F6;
+  --ijfma-ink-primary: #050505;
+  --ijfma-ink-secondary: #525252;
+  --ijfma-border: #E5E5E5;
+  --ijfma-radius-sm: 4px;
+  --ijfma-radius: 12px;
+  --ijfma-container-max: 80rem;
+}
+
+@theme inline {
+  /* Atomato palette */
+  --color-primary: #D8FD34;
+  --color-primary-60: #D8FD3499;
+  --color-primary-30: #D8FD344D;
+  --color-secondary: #F6F6F6;
+  --color-tertiary: #050505;
+  --color-neutral: #303030;
+  --color-surface-card: #FFFFFF;
+  --color-surface-95: #F7F7F7;
+  --color-surface-10: #191919;
+  --color-on-surface: #050505;
+  --color-error: #FF3B30;
+
+  /* Remap legacy theme tokens for light high-contrast rendering across all routes */
+  --color-navy-950: #050505;
+  --color-navy-900: #050505;
+  --color-navy-800: #303030;
+  --color-navy-700: #525252;
+  --color-accent-blue: #050505;
+  --color-gold-600: #5F7200;
+  --color-gold-500: #D8FD34;
+  --color-gold-100: #F4FEC4;
+  --color-surface: #F7F7F7;
+  --color-surface-muted: #F6F6F6;
+  --color-border-hairline: #E5E5E5;
+  --color-ink: #050505;
+  --color-ink-muted: #525252;
+
+  /* Atomato typography */
+  --font-sans: var(--font-outfit), "Outfit", system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-outfit), "Outfit", system-ui, -apple-system, sans-serif;
+  --font-serif: var(--font-display), "VG5000", var(--font-outfit), system-ui, sans-serif;
+  --font-display: var(--font-display), "VG5000", var(--font-outfit), system-ui, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+  color: var(--atomato-on-surface);
+  background-color: var(--atomato-surface);
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--atomato-on-surface);
+  background-color: var(--atomato-surface);
+  overflow-x: clip;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--atomato-on-surface);
+  outline-offset: 2px;
+}
+
+/* Atomato reusable component classes (Light Theme) */
+.atomato-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 42px;
+  padding: 12px 30px;
+  border-radius: 9999px;
+  background-color: var(--atomato-primary);
+  color: var(--atomato-on-surface);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  border: 1px solid #050505;
+  box-shadow: 0 4px 14px rgba(216, 253, 52, 0.45);
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.atomato-btn-primary:hover {
+  box-shadow: 0 6px 20px rgba(216, 253, 52, 0.7);
+  transform: translateY(-1px);
+}
+
+.atomato-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 42px;
+  padding: 12px 30px;
+  border-radius: 9999px;
+  background-color: transparent;
+  color: var(--atomato-on-surface);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  border: 1px solid #D4D4D4;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.atomato-btn-secondary:hover {
+  border-color: #050505;
+  background-color: #F6F6F6;
+}
+
+.atomato-btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  background-color: transparent;
+  color: #050505;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: #D8FD34;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  transition: background-color 150ms ease;
+}
+
+.atomato-btn-link:hover {
+  background-color: #D8FD34;
+}
+
+.atomato-card {
+  background-color: var(--atomato-surface);
+  color: var(--atomato-neutral);
+  border-radius: 12px;
+  padding: 14px;
+  border: 1px solid #E5E5E5;
+  box-shadow: 0 8px 28px rgba(5, 5, 5, 0.06);
+}
+
+.atomato-input {
+  background-color: var(--atomato-surface);
+  color: var(--atomato-on-surface);
+  border-radius: 9999px;
+  padding: 12px 16px;
+  border: 1px solid #D4D4D4;
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+.atomato-input:focus {
+  outline: 2px solid #050505;
+  outline-offset: 0;
+  border-color: #050505;
+}
+
+/* Breadcrumbs with CSS-generated non-DOM separators */
+.ijfma-breadcrumbs > ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ijfma-breadcrumbs > ol > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.ijfma-breadcrumbs > ol > li + li::before {
+  content: "/" / "";
+  color: #737373;
+  font-size: 0.75rem;
+}
+
+/* Hanging indent for scholarly reference lists */
+.reference-hanging {
+  padding-left: 2.25rem;
+  text-indent: -2.25rem;
+}
+
+/* Academic prose styling for sanitized CMS pages on light canvas */
+.academic-prose {
+  font-family: var(--font-body);
+  font-size: 1.02rem;
+  line-height: 1.72;
+  color: #191919;
+  max-width: 72ch;
+}
+
+.academic-prose h1,
+.academic-prose h2,
+.academic-prose h3,
+.academic-prose h4 {
+  font-family: var(--font-display);
+  color: #050505;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.academic-prose h2 {
+  font-size: 1.625rem;
+  margin-top: 2.25rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid #E5E5E5;
+}
+
+.academic-prose h3 {
+  font-size: 1.2rem;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  color: #050505;
+}
+
+.academic-prose p {
+  margin-bottom: 1rem;
+  color: #303030;
+}
+
+.academic-prose ul,
+.academic-prose ol {
+  margin: 0.75rem 0 1.25rem 1.5rem;
+  color: #303030;
+}
+
+.academic-prose ul {
+  list-style-type: disc;
+}
+
+.academic-prose ol {
+  list-style-type: decimal;
+}
+
+.academic-prose li {
+  margin-bottom: 0.45rem;
+}
+
+.academic-prose a {
+  color: #050505;
+  text-decoration: underline;
+  text-decoration-color: #D8FD34;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.academic-prose a:hover {
+  background-color: #D8FD34;
+}
+
+.academic-prose blockquote {
+  border-left: 3px solid #D8FD34;
+  background-color: #F6F6F6;
+  padding: 1rem 1.25rem;
+  margin: 1.25rem 0;
+  border-radius: 0 12px 12px 0;
+  color: #050505;
+}
+
+.academic-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.5rem 0;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  border: 1px solid #E5E5E5;
+  background-color: #FFFFFF;
+}
+
+.academic-prose th,
+.academic-prose td {
+  border-bottom: 1px solid #E5E5E5;
+  padding: 0.75rem 1rem;
+  text-align: left;
+}
+
+.academic-prose th {
+  background-color: #F6F6F6;
+  color: #050505;
+  font-weight: 600;
+}
+
+/* Native modal dialog scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

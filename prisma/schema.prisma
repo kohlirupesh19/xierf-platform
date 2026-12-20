@@ -1,0 +1,898 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =========================================================
+// ENUMS
+// =========================================================
+
+enum VolumeStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum IssueStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ArticleStatus {
+  DRAFT
+  UNDER_PREPARATION
+  READY_FOR_PUBLICATION
+  PUBLISHED
+  UNPUBLISHED
+  ARCHIVED
+  RETRACTED
+}
+
+enum ArticleEditorialStatus {
+  DRAFT
+  UNDER_PREPARATION
+  READY_FOR_PUBLICATION
+  ACCEPTED
+  TYPESETTING
+  COMPLETED
+}
+
+enum ArticleType {
+  ORIGINAL_RESEARCH
+  REVIEW_ARTICLE
+  SYSTEMATIC_LITERATURE_REVIEW
+  SURVEY_ARTICLE
+  SHORT_COMMUNICATION
+  TECHNICAL_NOTE
+  PERSPECTIVE_ARTICLE
+}
+
+enum EditorialRole {
+  EDITOR_IN_CHIEF
+  ASSOCIATE_EDITOR_IN_CHIEF
+  MANAGING_EDITOR
+  ASSOCIATE_EDITOR
+  EDITORIAL_BOARD_MEMBER
+  INTERNATIONAL_ADVISORY_BOARD
+  TECHNICAL_EDITOR
+}
+
+enum PageCategory {
+  ABOUT
+  ETHICS
+  AUTHOR
+  POLICY
+  GENERAL
+}
+
+enum AnnouncementType {
+  CALL_FOR_PAPERS
+  NEW_ISSUE_PUBLISHED
+  SPECIAL_ISSUE
+  CONFERENCE_WORKSHOP
+  EDITORIAL_ANNOUNCEMENT
+  SUBMISSION_DEADLINE
+}
+
+enum MediaVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ArticleFileRole {
+  MAIN_PDF
+  SUPPLEMENTARY
+  FIGURE
+  THUMBNAIL
+  TEMPLATE
+}
+
+enum AuditOutcome {
+  SUCCESS
+  FAILURE
+  DENIED
+}
+
+enum JournalStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum SpecialIssueStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  ARCHIVED
+}
+
+enum CallStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  ARCHIVED
+}
+
+enum PublicationEventStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+// =========================================================
+// 1-6. AUTHENTICATION, RBAC & SESSIONS
+// =========================================================
+
+model AdminUser {
+  id                  String    @id @default(uuid()) @db.Uuid
+  email               String    @unique
+  fullName            String    @map("full_name")
+  passwordHash        String    @map("password_hash")
+  isActive            Boolean   @default(true) @map("is_active")
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
+  lastLoginAt         DateTime? @map("last_login_at")
+  passwordChangedAt   DateTime? @map("password_changed_at")
+  twoFactorEnabled    Boolean   @default(false) @map("two_factor_enabled")
+  twoFactorSecretEnc  String?   @map("two_factor_secret_enc")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  userRoles           UserRole[]
+  journalAssignments  UserJournalAssignment[]
+  externalIdentities  ExternalIdentity[]
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
+  uploadedMedia       MediaFile[]          @relation("UploadedByAdmin")
+  articleEdits        ArticleMetadataHistory[]
+
+  @@index([email])
+  @@map("admin_users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  displayName String   @map("display_name")
+  description String?
+  isSystem    Boolean  @default(true) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  userRoles          UserRole[]
+  journalAssignments UserJournalAssignment[]
+  rolePermissions    RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  description String
+  module      String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  csrfToken  String    @map("csrf_token")
+  ipAddress  String?   @map("ip_address")
+  userAgent  String?   @map("user_agent")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model ExternalIdentity {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  provider              String    @default("zitadel")
+  issuer                String
+  subject               String
+  zitadelOrgId          String?   @map("zitadel_org_id")
+  emailSnapshot         String?   @map("email_snapshot")
+  emailVerifiedSnapshot Boolean   @default(false) @map("email_verified_snapshot")
+  identityStatus        String    @default("ACTIVE") @map("identity_status")
+  lastLoginAt           DateTime? @map("last_login_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([issuer, subject])
+  @@index([userId])
+  @@map("external_identities")
+}
+
+// =========================================================
+// 7. MEDIA LIBRARY
+// =========================================================
+
+model MediaFile {
+  id              String          @id @default(uuid()) @db.Uuid
+  originalName    String          @map("original_name")
+  storageKey      String          @unique @map("storage_key")
+  mimeType        String          @map("mime_type")
+  sizeBytes       Int             @map("size_bytes")
+  sha256Checksum  String          @map("sha256_checksum")
+  visibility      MediaVisibility @default(PUBLIC)
+  storageProvider String          @default("local") @map("storage_provider")
+  altText         String?         @map("alt_text")
+  uploadedById    String?         @map("uploaded_by_id") @db.Uuid
+  deletedAt       DateTime?       @map("deleted_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  uploadedBy          AdminUser?            @relation("UploadedByAdmin", fields: [uploadedById], references: [id], onDelete: SetNull)
+  journalId           String?               @map("journal_id") @db.Uuid
+  journal             Journal?              @relation("JournalMedia", fields: [journalId], references: [id], onDelete: SetNull)
+  volumeCovers        Volume[]              @relation("VolumeCover")
+  issueCovers         Issue[]               @relation("IssueCover")
+  articleFiles        ArticleFile[]
+  editorialPhotos     EditorialBoardMember[] @relation("EditorialPhoto")
+  announcementImages  Announcement[]        @relation("AnnouncementImage")
+  specialIssueBanners SpecialIssue[]        @relation("SpecialIssueBanner")
+  journalLogos        Journal[]             @relation("JournalEntityLogo")
+  journalCovers       Journal[]             @relation("JournalEntityCover")
+  publisherLogos      Publisher[]           @relation("PublisherLogo")
+  settingsLogo        JournalSettings[]     @relation("JournalLogo")
+  settingsFavicon     JournalSettings[]     @relation("JournalFavicon")
+
+  @@index([visibility, deletedAt])
+  @@index([mimeType])
+  @@index([journalId])
+  @@map("media_files")
+}
+
+// =========================================================
+// PUBLISHER, JOURNALS, SPECIAL ISSUES, CALLS & OUTBOX
+// =========================================================
+
+model Publisher {
+  id                    String   @id @default("default")
+  name                  String
+  shortName             String?  @map("short_name")
+  tagline               String?
+  description           String?
+  logoFileId            String?  @map("logo_file_id") @db.Uuid
+  address               String?
+  generalEmail          String?  @map("general_email")
+  technicalEmail        String?  @map("technical_email")
+  phone                 String?
+  websiteUrl            String?  @map("website_url")
+  socialLinks           Json     @default("{}") @map("social_links")
+  footerDescription     String?  @map("footer_description")
+  defaultLanguage       String   @default("English") @map("default_language")
+  defaultTimezone       String   @default("UTC") @map("default_timezone")
+  seoDefaultTitle       String?  @map("seo_default_title")
+  seoDefaultDescription String?  @map("seo_default_description")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  logo     MediaFile? @relation("PublisherLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+  journals Journal[]
+
+  @@map("publishers")
+}
+
+model Journal {
+  id                     String        @id @default(uuid()) @db.Uuid
+  publisherId            String        @default("default") @map("publisher_id")
+  name                   String
+  acronym                String        @unique
+  standardAbbreviation   String        @map("standard_abbreviation")
+  slug                   String        @unique
+  shortDescription       String?       @map("short_description")
+  fullDescription        String?       @map("full_description")
+  aims                   String?
+  scope                  String?
+  subjectCategories      String[]      @default([]) @map("subject_categories")
+  keywords               String[]      @default([])
+  logoFileId             String?       @map("logo_file_id") @db.Uuid
+  coverImageId           String?       @map("cover_image_id") @db.Uuid
+  issnPrint              String?       @map("issn_print")
+  issnOnline             String?       @map("issn_online")
+  coden                  String?
+  doiPrefix              String?       @map("doi_prefix")
+  publicationLanguage    String?       @map("publication_language")
+  publicationFrequency   String?       @map("publication_frequency")
+  publishingModel        String?       @map("publishing_model")
+  peerReviewModel        String?       @map("peer_review_model")
+  copyrightPolicy        String?       @map("copyright_policy")
+  licenseName            String?       @map("license_name")
+  licenseUrl             String?       @map("license_url")
+  archivingPolicy        String?       @map("archiving_policy")
+  indexingInfo           String?       @map("indexing_info")
+  acceptedArticleTypes   String[]      @default([]) @map("accepted_article_types")
+  editorInChiefName      String?       @map("editor_in_chief_name")
+  managingEditorName     String?       @map("managing_editor_name")
+  editorialEmail         String?       @map("editorial_email")
+  contactInfo            String?       @map("contact_info")
+  websiteUrl             String?       @map("website_url")
+  googleFormUrl          String?       @map("google_form_url")
+  submissionsEnabled     Boolean       @default(true) @map("submissions_enabled")
+  submissionInstructions String?       @map("submission_instructions")
+  submissionNotice       String?       @map("submission_notice")
+  apcFinalized           Boolean       @default(false) @map("apc_finalized")
+  apcSubmissionFee       String?       @map("apc_submission_fee")
+  apcAmount              String?       @map("apc_amount")
+  apcCurrency            String?       @map("apc_currency")
+  apcWaiverPolicy        String?       @map("apc_waiver_policy")
+  apcDiscountPolicy      String?       @map("apc_discount_policy")
+  apcRefundPolicy        String?       @map("apc_refund_policy")
+  apcPaymentInstructions String?       @map("apc_payment_instructions")
+  specialIssuesEnabled   Boolean       @default(true) @map("special_issues_enabled")
+  status                 JournalStatus @default(DRAFT)
+  isPublic               Boolean       @default(false) @map("is_public")
+  displayOrder           Int           @default(0) @map("display_order")
+  seoTitle               String?       @map("seo_title")
+  seoDescription         String?       @map("seo_description")
+  publishedAt            DateTime?     @map("published_at")
+  unpublishedAt          DateTime?     @map("unpublished_at")
+  archivedAt             DateTime?     @map("archived_at")
+  deletedAt              DateTime?     @map("deleted_at")
+  createdAt              DateTime      @default(now()) @map("created_at")
+  updatedAt              DateTime      @updatedAt @map("updated_at")
+
+  publisher            Publisher                    @relation(fields: [publisherId], references: [id], onDelete: Restrict)
+  logo                 MediaFile?                   @relation("JournalEntityLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+  coverImage           MediaFile?                   @relation("JournalEntityCover", fields: [coverImageId], references: [id], onDelete: SetNull)
+  volumes              Volume[]
+  issues               Issue[]
+  articles             Article[]
+  editorialAssignments JournalEditorialAssignment[]
+  specialIssues        SpecialIssue[]
+  callsForPapers       CallForPapers[]
+  pages                JournalPage[]
+  announcements        Announcement[]
+  mediaFiles           MediaFile[]                  @relation("JournalMedia")
+  userAssignments      UserJournalAssignment[]
+  publicationEvents    PublicationEvent[]
+
+  @@index([status, isPublic, displayOrder])
+  @@index([publisherId])
+  @@index([deletedAt])
+  @@map("journals")
+}
+
+model JournalEditorialAssignment {
+  id               String        @id @default(uuid()) @db.Uuid
+  journalId        String        @map("journal_id") @db.Uuid
+  memberId         String        @map("member_id") @db.Uuid
+  role             EditorialRole
+  displayOrder     Int           @default(0) @map("display_order")
+  isActive         Boolean       @default(true) @map("is_active")
+  isPublished      Boolean       @default(true) @map("is_published")
+  appointmentStart DateTime?     @map("appointment_start")
+  appointmentEnd   DateTime?     @map("appointment_end")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  journal Journal              @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  member  EditorialBoardMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([journalId, memberId])
+  @@index([journalId, role, displayOrder])
+  @@map("journal_editorial_assignments")
+}
+
+model SpecialIssue {
+  id                     String             @id @default(uuid()) @db.Uuid
+  journalId              String             @map("journal_id") @db.Uuid
+  title                  String
+  slug                   String             @unique
+  guestEditors           String?            @map("guest_editors")
+  description            String?
+  aimsAndScope           String?            @map("aims_and_scope")
+  keywords               String[]           @default([])
+  submissionDeadline     DateTime?          @map("submission_deadline")
+  submissionInstructions String?            @map("submission_instructions")
+  submissionUrl          String?            @map("submission_url")
+  bannerFileId           String?            @map("banner_file_id") @db.Uuid
+  status                 SpecialIssueStatus @default(DRAFT)
+  publishedAt            DateTime?          @map("published_at")
+  deletedAt              DateTime?          @map("deleted_at")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  journal Journal    @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  banner  MediaFile? @relation("SpecialIssueBanner", fields: [bannerFileId], references: [id], onDelete: SetNull)
+  issues  Issue[]
+
+  @@index([journalId, status])
+  @@index([deletedAt])
+  @@map("special_issues")
+}
+
+model CallForPapers {
+  id                 String     @id @default(uuid()) @db.Uuid
+  journalId          String?    @map("journal_id") @db.Uuid
+  title              String
+  slug               String     @unique
+  description        String?
+  researchTopics     String[]   @default([]) @map("research_topics")
+  guestEditors       String?    @map("guest_editors")
+  submissionDeadline DateTime?  @map("submission_deadline")
+  submissionUrl      String?    @map("submission_url")
+  status             CallStatus @default(DRAFT)
+  publishedAt        DateTime?  @map("published_at")
+  deletedAt          DateTime?  @map("deleted_at")
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+
+  journal Journal? @relation(fields: [journalId], references: [id], onDelete: Cascade)
+
+  @@index([journalId, status])
+  @@index([submissionDeadline])
+  @@index([deletedAt])
+  @@map("calls_for_papers")
+}
+
+model UserJournalAssignment {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  journalId  String   @map("journal_id") @db.Uuid
+  roleId     String?  @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user    AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  journal Journal   @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  role    Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, journalId])
+  @@index([journalId])
+  @@map("user_journal_assignments")
+}
+
+model PublicationEvent {
+  id           String                 @id @default(uuid()) @db.Uuid
+  eventType    String                 @map("event_type")
+  resourceType String                 @map("resource_type")
+  resourceId   String?                @map("resource_id")
+  journalId    String?                @map("journal_id") @db.Uuid
+  paths        String[]               @default([])
+  tags         String[]               @default([])
+  status       PublicationEventStatus @default(PENDING)
+  attempts     Int                    @default(0)
+  maxAttempts  Int                    @default(3) @map("max_attempts")
+  lastError    String?                @map("last_error")
+  processedAt  DateTime?              @map("processed_at")
+  createdAt    DateTime               @default(now()) @map("created_at")
+  updatedAt    DateTime               @updatedAt @map("updated_at")
+
+  journal Journal? @relation(fields: [journalId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([journalId])
+  @@map("publication_events")
+}
+
+// =========================================================
+// 8-12. VOLUMES, ISSUES, ARTICLES & AUTHORS
+// =========================================================
+
+model Volume {
+  id              String       @id @default(uuid()) @db.Uuid
+  journalId       String?      @map("journal_id") @db.Uuid
+  volumeNumber    Int          @map("volume_number")
+  publicationYear Int          @map("publication_year")
+  title           String?
+  description     String?
+  coverImageId    String?      @map("cover_image_id") @db.Uuid
+  startDate       DateTime?    @map("start_date")
+  endDate         DateTime?    @map("end_date")
+  status          VolumeStatus @default(DRAFT)
+  displayOrder    Int          @default(0) @map("display_order")
+  archivedAt      DateTime?    @map("archived_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  journal    Journal?   @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  coverImage MediaFile? @relation("VolumeCover", fields: [coverImageId], references: [id], onDelete: SetNull)
+  issues     Issue[]
+  articles   Article[]
+
+  @@unique([journalId, volumeNumber, publicationYear])
+  @@index([journalId])
+  @@index([publicationYear])
+  @@index([status])
+  @@map("volumes")
+}
+
+model Issue {
+  id              String      @id @default(uuid()) @db.Uuid
+  journalId       String?     @map("journal_id") @db.Uuid
+  volumeId        String      @map("volume_id") @db.Uuid
+  specialIssueId  String?     @map("special_issue_id") @db.Uuid
+  issueNumber     Int         @map("issue_number")
+  slug            String      @unique
+  title           String
+  publicationYear Int         @map("publication_year")
+  publicationDate DateTime?   @map("publication_date")
+  description     String?
+  editorialNote   String?     @map("editorial_note")
+  coverImageId    String?     @map("cover_image_id") @db.Uuid
+  issueDoi        String?     @unique @map("issue_doi")
+  isSpecialIssue  Boolean     @default(false) @map("is_special_issue")
+  status          IssueStatus @default(DRAFT)
+  publishedAt     DateTime?   @map("published_at")
+  unpublishedAt   DateTime?   @map("unpublished_at")
+  archivedAt      DateTime?   @map("archived_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  journal         Journal?       @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  volume          Volume         @relation(fields: [volumeId], references: [id], onDelete: Restrict)
+  specialIssue    SpecialIssue?  @relation(fields: [specialIssueId], references: [id], onDelete: SetNull)
+  coverImage      MediaFile?     @relation("IssueCover", fields: [coverImageId], references: [id], onDelete: SetNull)
+  issueArticles   IssueArticle[]
+  primaryArticles Article[]      @relation("ArticlePrimaryIssue")
+
+  @@unique([volumeId, issueNumber])
+  @@index([journalId])
+  @@index([status, publicationDate])
+  @@index([publicationYear])
+  @@map("issues")
+}
+
+model Article {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  journalId           String?                @map("journal_id") @db.Uuid
+  title               String
+  subtitle            String?
+  slug                String                 @unique
+  articleType         ArticleType            @default(ORIGINAL_RESEARCH) @map("article_type")
+  abstract            String
+  keywords            String[]               @default([])
+  subjectCategory     String?                @map("subject_category")
+  editorialStatus     ArticleEditorialStatus @default(DRAFT) @map("editorial_status")
+  status              ArticleStatus          @default(DRAFT)
+  volumeId            String?                @map("volume_id") @db.Uuid
+  issueId             String?                @map("issue_id") @db.Uuid
+  publicationYear     Int?                   @map("publication_year")
+  publicationDate     DateTime?              @map("publication_date")
+  receivedDate        DateTime?              @map("received_date")
+  revisedDate         DateTime?              @map("revised_date")
+  acceptedDate        DateTime?              @map("accepted_date")
+  pageRange           String?                @map("page_range")
+  articleNumber       String?                @map("article_number")
+  doi                 String?                @unique
+  canonicalUrl        String?                @map("canonical_url")
+  license             String?
+  copyrightStatement  String?                @map("copyright_statement")
+  fundingStatement    String?                @map("funding_statement")
+  conflictOfInterest  String?                @map("conflict_of_interest")
+  acknowledgements    String?
+  authorContributions String?                @map("author_contributions")
+  dataAvailability    String?                @map("data_availability")
+  ethicsStatement     String?                @map("ethics_statement")
+  aiDisclosure        String?                @map("ai_disclosure")
+  isCorrected         Boolean                @default(false) @map("is_corrected")
+  correctionNotice    String?                @map("correction_notice")
+  publishedAt         DateTime?              @map("published_at")
+  unpublishedAt       DateTime?              @map("unpublished_at")
+  retractedAt         DateTime?              @map("retracted_at")
+  retractionNotice    String?                @map("retraction_notice")
+  deletedAt           DateTime?              @map("deleted_at")
+  createdAt           DateTime               @default(now()) @map("created_at")
+  updatedAt           DateTime               @updatedAt @map("updated_at")
+
+  journal         Journal?                 @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  volume          Volume?                  @relation(fields: [volumeId], references: [id], onDelete: SetNull)
+  primaryIssue    Issue?                   @relation("ArticlePrimaryIssue", fields: [issueId], references: [id], onDelete: SetNull)
+  issueArticles   IssueArticle[]
+  articleAuthors  ArticleAuthor[]
+  articleFiles    ArticleFile[]
+  references      ArticleReference[]
+  metadataHistory ArticleMetadataHistory[]
+
+  @@index([journalId])
+  @@index([status, publicationDate])
+  @@index([publicationYear])
+  @@index([subjectCategory])
+  @@index([deletedAt])
+  @@map("articles")
+}
+
+model IssueArticle {
+  id           String   @id @default(uuid()) @db.Uuid
+  issueId      String   @map("issue_id") @db.Uuid
+  articleId    String   @map("article_id") @db.Uuid
+  displayOrder Int      @default(0) @map("display_order")
+  addedAt      DateTime @default(now()) @map("added_at")
+
+  issue   Issue   @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([issueId, articleId])
+  @@index([issueId, displayOrder])
+  @@map("issue_articles")
+}
+
+model Author {
+  id          String   @id @default(uuid()) @db.Uuid
+  fullName    String   @map("full_name")
+  affiliation String?
+  country     String?
+  email       String?
+  orcid       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  articleAuthors ArticleAuthor[]
+
+  @@index([fullName])
+  @@index([orcid])
+  @@map("authors")
+}
+
+model ArticleAuthor {
+  id              String  @id @default(uuid()) @db.Uuid
+  articleId       String  @map("article_id") @db.Uuid
+  authorId        String  @map("author_id") @db.Uuid
+  authorOrder     Int     @default(0) @map("author_order")
+  isCorresponding Boolean @default(false) @map("is_corresponding")
+  affiliationSnap String? @map("affiliation_snap")
+  countrySnap     String? @map("country_snap")
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  author  Author  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, authorId])
+  @@index([articleId, authorOrder])
+  @@map("article_authors")
+}
+
+model ArticleFile {
+  id           String          @id @default(uuid()) @db.Uuid
+  articleId    String          @map("article_id") @db.Uuid
+  mediaFileId  String          @map("media_file_id") @db.Uuid
+  role         ArticleFileRole
+  label        String?
+  version      Int             @default(1)
+  isCurrent    Boolean         @default(true) @map("is_current")
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  article   Article   @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  mediaFile MediaFile @relation(fields: [mediaFileId], references: [id], onDelete: Restrict)
+
+  @@index([articleId, role, isCurrent])
+  @@map("article_files")
+}
+
+model ArticleReference {
+  id           String  @id @default(uuid()) @db.Uuid
+  articleId    String  @map("article_id") @db.Uuid
+  order        Int
+  citationText String  @map("citation_text")
+  doi          String?
+  url          String?
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([articleId, order])
+  @@map("article_references")
+}
+
+model ArticleMetadataHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  articleId      String   @map("article_id") @db.Uuid
+  changedById    String?  @map("changed_by_id") @db.Uuid
+  changeType     String   @map("change_type")
+  changeReason   String?  @map("change_reason")
+  changedFields  Json     @map("changed_fields")
+  previousValues Json?    @map("previous_values")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  article   Article    @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  changedBy AdminUser? @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([articleId, createdAt])
+  @@map("article_metadata_history")
+}
+
+// =========================================================
+// 13-17. EDITORIAL BOARD, CMS PAGES, ANNOUNCEMENTS, SETTINGS, AUDIT
+// =========================================================
+
+model EditorialBoardMember {
+  id                      String        @id @default(uuid()) @db.Uuid
+  fullName                String        @map("full_name")
+  photoFileId             String?       @map("photo_file_id") @db.Uuid
+  academicDesignation     String?       @map("academic_designation")
+  department              String?
+  institution             String?
+  country                 String?
+  biography               String?
+  researchInterests       String[]      @default([]) @map("research_interests")
+  orcidUrl                String?       @map("orcid_url")
+  institutionalProfileUrl String?       @map("institutional_profile_url")
+  publicEmail             String?       @map("public_email")
+  role                    EditorialRole
+  displayOrder            Int           @default(0) @map("display_order")
+  isActive                Boolean       @default(true) @map("is_active")
+  isPublished             Boolean       @default(false) @map("is_published")
+  appointmentStart        DateTime?     @map("appointment_start")
+  appointmentEnd          DateTime?     @map("appointment_end")
+  deletedAt               DateTime?     @map("deleted_at")
+  createdAt               DateTime      @default(now()) @map("created_at")
+  updatedAt               DateTime      @updatedAt @map("updated_at")
+
+  photo       MediaFile?                   @relation("EditorialPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  assignments JournalEditorialAssignment[]
+
+  @@index([role, displayOrder])
+  @@index([isActive])
+  @@index([deletedAt])
+  @@map("editorial_board_members")
+}
+
+model JournalPage {
+  id             String       @id @default(uuid()) @db.Uuid
+  journalId      String?      @map("journal_id") @db.Uuid
+  slug           String       @unique
+  title          String
+  category       PageCategory @default(POLICY)
+  summary        String?
+  contentHtml    String       @map("content_html")
+  seoTitle       String?      @map("seo_title")
+  seoDescription String?      @map("seo_description")
+  displayOrder   Int          @default(0) @map("display_order")
+  isPublished    Boolean      @default(false) @map("is_published")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  journal Journal? @relation(fields: [journalId], references: [id], onDelete: Cascade)
+
+  @@index([journalId])
+  @@index([category, isPublished])
+  @@map("journal_pages")
+}
+
+model Announcement {
+  id          String           @id @default(uuid()) @db.Uuid
+  journalId   String?          @map("journal_id") @db.Uuid
+  type        AnnouncementType @default(EDITORIAL_ANNOUNCEMENT)
+  slug        String?          @unique
+  title       String
+  description String
+  imageFileId String?          @map("image_file_id") @db.Uuid
+  linkUrl     String?          @map("link_url")
+  startsAt    DateTime?        @map("starts_at")
+  expiresAt   DateTime?        @map("expires_at")
+  priority    Int              @default(0)
+  isPublished Boolean          @default(false) @map("is_published")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  journal Journal?   @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  image   MediaFile? @relation("AnnouncementImage", fields: [imageFileId], references: [id], onDelete: SetNull)
+
+  @@index([journalId])
+  @@index([isPublished, priority])
+  @@map("announcements")
+}
+
+model JournalSettings {
+  id                     String   @id @default("default")
+  journalName            String   @map("journal_name")
+  journalAbbreviation    String   @map("journal_abbreviation")
+  tagline                String
+  logoFileId             String?  @map("logo_file_id") @db.Uuid
+  faviconFileId          String?  @map("favicon_file_id") @db.Uuid
+  journalEmail           String?  @map("journal_email")
+  editorialEmail         String?  @map("editorial_email")
+  technicalEmail         String?  @map("technical_email")
+  institutionalAddress   String?  @map("institutional_address")
+  websiteUrl             String?  @map("website_url")
+  googleFormUrl          String?  @map("google_form_url")
+  issnPrint              String?  @map("issn_print")
+  issnOnline             String?  @map("issn_online")
+  publisherName          String?  @map("publisher_name")
+  indexingInfo           String?  @map("indexing_info")
+  publicationFrequency   String   @default("Quarterly (four issues annually)") @map("publication_frequency")
+  language               String   @default("English")
+  peerReviewModel        String   @default("Double-anonymous peer review") @map("peer_review_model")
+  openAccessStatement    String   @map("open_access_statement")
+  copyrightStatement     String   @map("copyright_statement")
+  licenseName            String   @default("Creative Commons Attribution 4.0 International (CC BY 4.0)") @map("license_name")
+  licenseUrl             String?  @default("https://creativecommons.org/licenses/by/4.0/") @map("license_url")
+  apcFinalized           Boolean  @default(false) @map("apc_finalized")
+  apcSubmissionFee       String?  @map("apc_submission_fee")
+  apcAmount              String?  @map("apc_amount")
+  apcCurrency            String?  @map("apc_currency")
+  apcWaiverPolicy        String?  @map("apc_waiver_policy")
+  apcDiscountPolicy      String?  @map("apc_discount_policy")
+  apcRefundPolicy        String?  @map("apc_refund_policy")
+  apcPaymentInstructions String?  @map("apc_payment_instructions")
+  specialIssuesEnabled   Boolean  @default(false) @map("special_issues_enabled")
+  socialLinks            Json     @default("{}") @map("social_links")
+  footerDescription      String?  @map("footer_description")
+  seoDefaultTitle        String?  @map("seo_default_title")
+  seoDefaultDescription  String?  @map("seo_default_description")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  logo    MediaFile? @relation("JournalLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
+  favicon MediaFile? @relation("JournalFavicon", fields: [faviconFileId], references: [id], onDelete: SetNull)
+
+  @@map("journal_settings")
+}
+
+model AuditLog {
+  id           String       @id @default(uuid()) @db.Uuid
+  actorId      String?      @map("actor_id") @db.Uuid
+  actorEmail   String?      @map("actor_email")
+  action       String
+  resourceType String       @map("resource_type")
+  resourceId   String?      @map("resource_id")
+  outcome      AuditOutcome @default(SUCCESS)
+  ipAddress    String?      @map("ip_address")
+  userAgent    String?      @map("user_agent")
+  metadata     Json         @default("{}")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  actor AdminUser? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}

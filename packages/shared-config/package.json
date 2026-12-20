@@ -1,0 +1,7 @@
+{
+  "name": "@ijfma/shared-config",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared design tokens and security header configurations for IJFMA web apps",
+  "main": "./index.js"
+}
