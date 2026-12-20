@@ -463,6 +463,7 @@ export default function EditJournalPage() {
           journalId={id}
           journalSlug={form.slug || ''}
           journalAcronym={form.acronym || 'Journal'}
+          journalIsPublic={Boolean(form.isPublic && form.status === 'ACTIVE')}
           pages={pages}
           headings={headings}
           onReload={load}

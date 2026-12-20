@@ -45,7 +45,7 @@ export interface HeadingOption {
   label: string;
 }
 
-type FilterMode = 'all' | 'published' | 'draft' | 'hidden' | 'override' | 'custom';
+type FilterMode = 'all' | 'published' | 'draft' | 'unassigned' | 'hidden' | 'override' | 'custom';
 
 const CORE_DROPDOWN_PARENTS: Array<{ value: string; label: string }> = [
   { value: 'dropdown:about', label: 'Dropdown under: About' },
@@ -66,23 +66,79 @@ function slugifyTitle(input: string): string {
     .replace(/^-|-$/g, '');
 }
 
-function getPlacementBadge(group: string, isVisibleInNav: boolean): string {
-  if (!isVisibleInNav || group === 'hidden') return 'Hidden';
-  if (group === 'main') return 'Main Nav';
-  if (group === 'policies') return 'Policies ▾';
-  if (group === 'more') return 'More ▾';
-  if (group === 'footer') return 'Footer';
-  if (group.startsWith('dropdown:')) {
-    const parent = group.slice('dropdown:'.length).replace(/-/g, ' ');
-    return `Under ${parent}`;
+function getDynamicStatusInfo(
+  p: JournalPageRecord,
+  hasHeadings: boolean,
+  journalIsPublic: boolean,
+): { label: string; className: string; title: string } {
+  if (!p.isPublished) {
+    return {
+      label: 'Draft',
+      className: 'bg-slate-200 text-slate-800',
+      title: 'Unpublished draft — hidden from public visitors',
+    };
   }
-  return group;
+  if (!journalIsPublic) {
+    return {
+      label: 'Journal Draft',
+      className: 'bg-amber-100 text-amber-900',
+      title: 'Page is published, but this journal is still in DRAFT status',
+    };
+  }
+  if (hasHeadings && !p.headingId && (p.isVisibleInNav ?? true)) {
+    return {
+      label: 'Unassigned',
+      className: 'bg-amber-100 text-amber-900',
+      title: 'Published, but not assigned under any main navigation heading',
+    };
+  }
+  if (!(p.isVisibleInNav ?? true) || p.navigationGroup === 'hidden') {
+    return {
+      label: 'Unlisted',
+      className: 'bg-slate-100 text-slate-800 ring-1 ring-slate-300',
+      title: 'Live at direct URL, hidden from navbar',
+    };
+  }
+  return {
+    label: 'Live',
+    className: 'bg-emerald-100 text-emerald-900',
+    title: 'Published and live on the journal website',
+  };
+}
+
+function getDynamicPlacementBadge(
+  p: JournalPageRecord,
+  headingMap: Map<string, string>,
+  hasHeadings: boolean,
+): { label: string; isUnassigned: boolean } {
+  if (hasHeadings) {
+    if (p.headingId && headingMap.has(p.headingId)) {
+      return { label: `${headingMap.get(p.headingId)} ▾`, isUnassigned: false };
+    }
+    if (p.headingId) {
+      return { label: 'Missing Heading', isUnassigned: true };
+    }
+    return { label: 'No Heading', isUnassigned: true };
+  }
+  if (!(p.isVisibleInNav ?? true) || p.navigationGroup === 'hidden') {
+    return { label: 'Hidden', isUnassigned: false };
+  }
+  if (p.navigationGroup === 'main') return { label: 'Main Nav', isUnassigned: false };
+  if (p.navigationGroup === 'policies') return { label: 'Policies ▾', isUnassigned: false };
+  if (p.navigationGroup === 'more') return { label: 'More ▾', isUnassigned: false };
+  if (p.navigationGroup === 'footer') return { label: 'Footer', isUnassigned: false };
+  if (p.navigationGroup.startsWith('dropdown:')) {
+    const parent = p.navigationGroup.slice('dropdown:'.length).replace(/-/g, ' ');
+    return { label: `Under ${parent}`, isUnassigned: false };
+  }
+  return { label: p.navigationGroup || 'Unassigned', isUnassigned: !p.navigationGroup };
 }
 
 export function JournalPagesManager({
   journalId,
   journalSlug,
   journalAcronym,
+  journalIsPublic = true,
   pages,
   headings = [],
   onReload,
@@ -90,10 +146,13 @@ export function JournalPagesManager({
   journalId: string;
   journalSlug: string;
   journalAcronym: string;
+  journalIsPublic?: boolean;
   pages: JournalPageRecord[];
   headings?: HeadingOption[];
   onReload: () => Promise<void>;
 }) {
+  const hasHeadings = headings.length > 0;
+  const headingMap = useMemo(() => new Map(headings.map((h) => [h.id, h.label])), [headings]);
   const [selectedSlug, setSelectedSlug] = useState<string>(pages[0]?.baseSlug || '');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>('all');
@@ -243,17 +302,20 @@ export function JournalPagesManager({
     return pages.filter((p) => {
       if (filter === 'published' && !p.isPublished) return false;
       if (filter === 'draft' && p.isPublished) return false;
+      if (filter === 'unassigned' && (!hasHeadings || Boolean(p.headingId))) return false;
       if (filter === 'hidden' && (p.isVisibleInNav ?? true)) return false;
       if (filter === 'override' && !p.isOverride) return false;
       if (filter === 'custom' && !p.isCustom) return false;
       if (!q) return true;
+      const headingLabel = p.headingId ? headingMap.get(p.headingId) || '' : '';
       return (
         p.title.toLowerCase().includes(q) ||
         p.baseSlug.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q) ||
+        headingLabel.toLowerCase().includes(q)
       );
     });
-  }, [pages, search, filter]);
+  }, [pages, search, filter, hasHeadings, headingMap]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -423,14 +485,14 @@ export function JournalPagesManager({
   }
 
   const publicUrl = selectedPage
-    ? selectedPage.isCustom || selectedPage.navigationGroup === 'main' || selectedPage.navigationGroup.startsWith('dropdown:')
+    ? selectedPage.isCustom || Boolean(selectedPage.headingId) || selectedPage.navigationGroup === 'main' || selectedPage.navigationGroup.startsWith('dropdown:')
       ? `${WEBSITE_URL}/journals/${journalSlug}/${selectedPage.baseSlug}`
       : `${WEBSITE_URL}/journals/${journalSlug}/policies/${selectedPage.baseSlug}`
     : `${WEBSITE_URL}/journals/${journalSlug}`;
 
-  const mainNavPages = pages.filter((p) => p.isPublished && p.isVisibleInNav && p.navigationGroup === 'main');
-  const policyNavCount = pages.filter((p) => p.isPublished && p.isVisibleInNav && p.navigationGroup === 'policies').length;
-  const moreNavCount = pages.filter((p) => p.isPublished && p.isVisibleInNav && p.navigationGroup === 'more').length;
+  const unassignedCount = hasHeadings ? pages.filter((p) => !p.headingId).length : 0;
+  const draftCount = pages.filter((p) => !p.isPublished).length;
+  const liveCount = pages.filter((p) => p.isPublished).length;
 
   return (
     <div className="space-y-4">
@@ -444,23 +506,28 @@ export function JournalPagesManager({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-white p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+            <label htmlFor="journal-pages-search" className="sr-only">Search journal pages</label>
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
             <input
+              id="journal-pages-search"
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search pages…"
+              placeholder="Search title, slug, category…"
               className="rounded border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
             />
           </div>
+          <label htmlFor="journal-pages-filter" className="sr-only">Filter pages by status</label>
           <select
+            id="journal-pages-filter"
             value={filter}
             onChange={(e) => setFilter(e.target.value as FilterMode)}
             className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-navy-900"
           >
             <option value="all">All Pages ({pages.length})</option>
-            <option value="published">Published</option>
-            <option value="draft">Drafts / Removed</option>
+            <option value="published">Published ({liveCount})</option>
+            <option value="draft">Drafts ({draftCount})</option>
+            {hasHeadings && <option value="unassigned">Unassigned ({unassignedCount})</option>}
             <option value="hidden">Hidden from Nav</option>
             <option value="override">Journal Overrides</option>
             <option value="custom">Custom Pages</option>
@@ -472,73 +539,125 @@ export function JournalPagesManager({
             href={`${WEBSITE_URL}/journals/${journalSlug}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded border border-border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-surface"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded border border-border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-surface"
           >
-            <ExternalLink className="h-3.5 w-3.5" /> View Live Journal
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /> View Live Journal
           </a>
           <button
             type="button"
             onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-800"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded bg-navy-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-800"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Custom Page
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Custom Page
           </button>
         </div>
       </div>
 
-      {/* Live Navbar Structure Summary */}
-      <div className="rounded border border-border-hairline bg-surface px-4 py-2.5 text-[11px] text-navy-900">
-        <span className="font-bold uppercase tracking-wide">Navbar Preview: </span>
-        <span className="text-ink-muted">
-          Core tabs (Home, About, Aims &amp; Scope, Editorial Board, Current Issue, Archives, Articles, Author Guidelines, APC, Contact)
-          {mainNavPages.length > 0 && ` + ${mainNavPages.length} custom main tab(s): ${mainNavPages.map((p) => p.title).join(', ')}`}
-          {policyNavCount > 0 && ` + Policies ▾ (${policyNavCount})`}
-          {moreNavCount > 0 && ` + More ▾ (${moreNavCount})`}
-        </span>
+      {/* Live Dynamic Navbar Preview */}
+      <div className="flex flex-wrap items-center gap-2 rounded border border-border-hairline bg-surface px-4 py-2.5 text-[11px] text-navy-900">
+        <span className="font-bold uppercase tracking-wide">Live Headings:</span>
+        {!journalIsPublic && (
+          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+            Journal is DRAFT — publish journal to make pages public
+          </span>
+        )}
+        {hasHeadings ? (
+          headings.map((h) => {
+            const count = pages.filter((p) => p.isPublished && p.headingId === h.id).length;
+            return (
+              <span
+                key={h.id}
+                className="inline-flex items-center gap-1 rounded border border-border-hairline bg-white px-2 py-0.5 font-medium text-navy-900"
+              >
+                <span>{h.label}</span>
+                <span className="text-ink-muted">▾ ({count})</span>
+              </span>
+            );
+          })
+        ) : (
+          <span className="text-ink-muted">
+            No custom headings initialized yet — go to the <strong>Navigation Headings</strong> tab to create or initialize headings.
+          </span>
+        )}
+        {hasHeadings && unassignedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setFilter('unassigned')}
+            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-bold text-amber-900 hover:bg-amber-100"
+          >
+            {unassignedCount} Unassigned — Review
+          </button>
+        )}
       </div>
 
-      {error && <div className="rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">{error}</div>}
-      {success && <div className="rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">{success}</div>}
+      {error && (
+        <div role="alert" className="rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+          {error}
+        </div>
+      )}
+      {success && (
+        <div role="status" aria-live="polite" className="rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+          {success}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Page List */}
-        <aside className="rounded border border-border-hairline bg-white p-2 lg:col-span-4">
-          <div className="max-h-[70vh] divide-y divide-border-hairline overflow-y-auto">
-            {filteredPages.length === 0 ? (
-              <p className="p-4 text-center text-xs text-ink-muted">No pages match this filter.</p>
-            ) : (
-              filteredPages.map((p) => {
+        <aside aria-label="Journal pages list" className="rounded border border-border-hairline bg-white p-2 lg:col-span-4">
+          {filteredPages.length === 0 ? (
+            <p className="p-6 text-center text-xs text-ink-muted">No pages match this filter.</p>
+          ) : (
+            <ul role="list" className="max-h-[70vh] divide-y divide-border-hairline overflow-y-auto">
+              {filteredPages.map((p) => {
                 const fullIndex = pages.findIndex((x) => x.baseSlug === p.baseSlug);
                 const active = selectedPage?.baseSlug === p.baseSlug;
+                const statusInfo = getDynamicStatusInfo(p, hasHeadings, journalIsPublic);
+                const placement = getDynamicPlacementBadge(p, headingMap, hasHeadings);
                 return (
-                  <div
+                  <li
                     key={p.baseSlug}
                     className={`flex items-start justify-between gap-2 px-2.5 py-2.5 transition-colors ${
-                      active ? 'bg-surface' : 'hover:bg-slate-50'
+                      active ? 'border-l-2 border-navy-900 bg-surface' : 'hover:bg-slate-50'
                     }`}
                   >
                     <button
                       type="button"
+                      aria-current={active ? 'true' : undefined}
                       onClick={() => handleSelectPage(p)}
-                      className="min-w-0 flex-1 text-left"
+                      className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy-900"
                     >
                       <p className={`truncate text-xs ${active ? 'font-bold text-navy-950' : 'font-medium text-navy-900'}`}>
                         {p.title}
                       </p>
                       <p className="mt-0.5 truncate font-mono text-[10px] text-ink-muted">/{p.baseSlug}</p>
-                      <div className="mt-1 flex flex-wrap gap-1">
+                      <div className="mt-1.5 flex flex-wrap gap-1">
                         {p.isCustom ? (
-                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-blue-900">Custom</span>
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-blue-900">
+                            Custom
+                          </span>
                         ) : p.isOverride ? (
-                          <span className="rounded bg-gold-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-navy-900">Override</span>
+                          <span className="rounded bg-gold-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-navy-950">
+                            Override
+                          </span>
                         ) : (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-600">Template</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                            Template
+                          </span>
                         )}
-                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${p.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
-                          {p.isPublished ? 'Live' : 'Hidden'}
+                        <span
+                          title={statusInfo.title}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${statusInfo.className}`}
+                        >
+                          {statusInfo.label}
                         </span>
-                        <span className="rounded border border-border-hairline bg-white px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
-                          {getPlacementBadge(p.navigationGroup, p.isVisibleInNav ?? true)}
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                            placement.isUnassigned
+                              ? 'border-amber-300 bg-amber-50 text-amber-900'
+                              : 'border-border-hairline bg-white text-ink-muted'
+                          }`}
+                        >
+                          {placement.label}
                         </span>
                       </div>
                     </button>
@@ -548,19 +667,19 @@ export function JournalPagesManager({
                         type="button"
                         disabled={reordering || fullIndex <= 0}
                         onClick={() => void moveOrder(fullIndex, -1)}
-                        title="Move up"
-                        className="rounded p-0.5 text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
+                        aria-label={`Move ${p.title} up`}
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
                       >
-                        <ArrowUp className="h-3 w-3" />
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         disabled={reordering || fullIndex === pages.length - 1}
                         onClick={() => void moveOrder(fullIndex, 1)}
-                        title="Move down"
-                        className="rounded p-0.5 text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
+                        aria-label={`Move ${p.title} down`}
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
                       >
-                        <ArrowDown className="h-3 w-3" />
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -570,17 +689,17 @@ export function JournalPagesManager({
                             page: p,
                           })
                         }
-                        title={p.isCustom ? 'Delete custom page' : 'Remove from this journal'}
-                        className="mt-0.5 rounded p-0.5 text-red-600 hover:bg-red-50 hover:text-red-800"
+                        aria-label={p.isCustom ? `Delete custom page ${p.title}` : `Remove ${p.title} from ${journalAcronym}`}
+                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-red-700 hover:bg-red-50 hover:text-red-900"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
-                  </div>
+                  </li>
                 );
-              })
-            )}
-          </div>
+              })}
+            </ul>
+          )}
         </aside>
 
         {/* Page Editor */}

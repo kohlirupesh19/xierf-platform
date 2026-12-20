@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Layers, Save } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { useJournal } from '@/components/JournalContext';
-import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
+import { JournalPagesManager, type HeadingOption, type JournalPageRecord } from '@/components/JournalPagesManager';
 import { apiRequest, ApiError } from '@/lib/api';
 
 interface GlobalPageItem {
@@ -20,6 +20,7 @@ interface GlobalPageItem {
 export default function PagesManagementPage() {
   const { selectedJournal, selectedJournalId } = useJournal();
   const [journalPages, setJournalPages] = useState<JournalPageRecord[]>([]);
+  const [headings, setHeadings] = useState<HeadingOption[]>([]);
   const [globalPages, setGlobalPages] = useState<GlobalPageItem[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>('');
   const [draft, setDraft] = useState({ title: '', summary: '', contentHtml: '', isPublished: true });
@@ -33,8 +34,12 @@ export default function PagesManagementPage() {
     setError(null);
     try {
       if (selectedJournalId) {
-        const res = await apiRequest<{ data: JournalPageRecord[] }>(`/admin/journals/${selectedJournalId}/pages`);
+        const [res, navRes] = await Promise.all([
+          apiRequest<{ data: JournalPageRecord[] }>(`/admin/journals/${selectedJournalId}/pages`),
+          apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null }> }>(`/admin/journals/${selectedJournalId}/navigation`),
+        ]);
         setJournalPages(res.data);
+        setHeadings((navRes.data || []).filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label })));
       } else {
         const res = await apiRequest<{ data: GlobalPageItem[] }>('/admin/pages');
         setGlobalPages(res.data);
@@ -138,7 +143,9 @@ export default function PagesManagementPage() {
           journalId={selectedJournalId}
           journalSlug={selectedJournal.slug}
           journalAcronym={selectedJournal.acronym}
+          journalIsPublic={Boolean(selectedJournal.isPublic && selectedJournal.status === 'ACTIVE')}
           pages={journalPages}
+          headings={headings}
           onReload={load}
         />
       ) : (
