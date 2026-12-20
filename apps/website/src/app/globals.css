@@ -95,8 +95,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  height: 42px;
-  padding: 12px 30px;
+  min-height: 42px;
+  padding: 10px 22px;
   border-radius: 9999px;
   background-color: var(--atomato-primary);
   color: var(--atomato-on-surface);
@@ -104,9 +104,16 @@ body {
   font-size: 14px;
   font-weight: 700;
   line-height: 18px;
+  text-align: center;
   border: 1px solid #050505;
   box-shadow: 0 4px 14px rgba(216, 253, 52, 0.45);
   transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .atomato-btn-primary {
+    padding: 10px 28px;
+  }
 }
 
 .atomato-btn-primary:hover {
@@ -119,8 +126,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  height: 42px;
-  padding: 12px 30px;
+  min-height: 42px;
+  padding: 10px 22px;
   border-radius: 9999px;
   background-color: transparent;
   color: var(--atomato-on-surface);
@@ -128,8 +135,15 @@ body {
   font-size: 14px;
   font-weight: 700;
   line-height: 18px;
+  text-align: center;
   border: 1px solid #D4D4D4;
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+@media (min-width: 640px) {
+  .atomato-btn-secondary {
+    padding: 10px 28px;
+  }
 }
 
 .atomato-btn-secondary:hover {
@@ -164,6 +178,7 @@ body {
   color: var(--atomato-neutral);
   border-radius: 12px;
   padding: 14px;
+  min-width: 0;
   border: 1px solid #E5E5E5;
   box-shadow: 0 8px 28px rgba(5, 5, 5, 0.06);
 }
@@ -216,10 +231,37 @@ body {
 /* Academic prose styling for sanitized CMS pages on light canvas */
 .academic-prose {
   font-family: var(--font-body);
-  font-size: 1.02rem;
+  font-size: 1rem;
   line-height: 1.72;
   color: #191919;
+  width: 100%;
   max-width: 72ch;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (min-width: 640px) {
+  .academic-prose {
+    font-size: 1.02rem;
+  }
+}
+
+.academic-prose img,
+.academic-prose video,
+.academic-prose iframe {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.academic-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 1rem;
+  border-radius: 8px;
+  background-color: #F6F6F6;
+  border: 1px solid #E5E5E5;
 }
 
 .academic-prose h1,
@@ -293,7 +335,11 @@ body {
 }
 
 .academic-prose table {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border-collapse: collapse;
   margin: 1.5rem 0;
   font-family: var(--font-sans);

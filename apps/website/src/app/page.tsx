@@ -67,7 +67,7 @@ export default async function XierfHomePage() {
               <span>XIERF &middot; Academic Publishing Platform</span>
             </div>
 
-            <h1 className="font-display text-[40px] font-medium leading-[1.1] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[55.2px] lg:text-[60px] lg:leading-[70px]">
+            <h1 className="font-display text-[32px] font-medium leading-[1.15] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[55.2px] lg:text-[60px] lg:leading-[70px]">
               Advancing{' '}
               <span className="inline-block rounded-[8px] bg-[#D8FD34] px-2.5">Computation,</span>{' '}
               Science, and Knowledge
@@ -101,17 +101,17 @@ export default async function XierfHomePage() {
                   className="atomato-input h-[44px] w-full pl-11 pr-4"
                 />
               </div>
-              <button type="submit" className="atomato-btn-primary h-[44px] shrink-0">
+              <button type="submit" className="atomato-btn-primary h-[44px] w-full shrink-0 sm:w-auto">
                 Search
               </button>
             </form>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/journals" className="atomato-btn-primary">
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
+              <Link href="/journals" className="atomato-btn-primary w-full sm:w-auto">
                 <span>Browse Journals</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
-              <Link href="/journals/compare" className="atomato-btn-secondary">
+              <Link href="/journals/compare" className="atomato-btn-secondary w-full sm:w-auto">
                 <Scale className="h-4 w-4" aria-hidden="true" />
                 <span>Compare Journals</span>
               </Link>
@@ -136,7 +136,7 @@ export default async function XierfHomePage() {
                     <dt className="font-sans text-[11px] font-medium uppercase tracking-[0.04em] text-[#525252]">
                       Active Journals
                     </dt>
-                    <dd className="mt-1 font-display text-[32px] font-medium leading-none text-[#050505]">
+                    <dd className="mt-1 font-display text-[26px] font-medium leading-none text-[#050505] sm:text-[32px]">
                       {stats.publicJournals}
                     </dd>
                   </div>
@@ -144,7 +144,7 @@ export default async function XierfHomePage() {
                     <dt className="font-sans text-[11px] font-medium uppercase tracking-[0.04em] text-[#525252]">
                       Published Issues
                     </dt>
-                    <dd className="mt-1 font-display text-[32px] font-medium leading-none text-[#050505]">
+                    <dd className="mt-1 font-display text-[26px] font-medium leading-none text-[#050505] sm:text-[32px]">
                       {stats.publishedIssues}
                     </dd>
                   </div>
@@ -152,7 +152,7 @@ export default async function XierfHomePage() {
                     <dt className="font-sans text-[11px] font-medium uppercase tracking-[0.04em] text-[#525252]">
                       Published Articles
                     </dt>
-                    <dd className="mt-1 font-display text-[32px] font-medium leading-none text-[#050505]">
+                    <dd className="mt-1 font-display text-[26px] font-medium leading-none text-[#050505] sm:text-[32px]">
                       {stats.publishedArticles}
                     </dd>
                   </div>
@@ -160,7 +160,7 @@ export default async function XierfHomePage() {
                     <dt className="font-sans text-[11px] font-medium uppercase tracking-[0.04em] text-[#D8FD34]">
                       Active Calls
                     </dt>
-                    <dd className="mt-1 font-display text-[32px] font-medium leading-none text-[#FFFFFF]">
+                    <dd className="mt-1 font-display text-[26px] font-medium leading-none text-[#FFFFFF] sm:text-[32px]">
                       {stats.activeCalls}
                     </dd>
                   </div>
@@ -410,7 +410,7 @@ export default async function XierfHomePage() {
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   Guest Editors &amp; Research Communities
                 </p>
-                <h2 id="propose-si-heading" className="font-display text-[36px] font-medium leading-[1.15] text-[#FFFFFF] sm:text-[48px] sm:leading-[55.2px]">
+                <h2 id="propose-si-heading" className="font-display text-[28px] font-medium leading-[1.15] text-[#FFFFFF] sm:text-[40px] lg:text-[48px] lg:leading-[55.2px]">
                   Propose a Special Issue
                 </h2>
                 <p className="max-w-2xl font-body text-[18px] leading-[28px] text-[#F6F6F6]/85">

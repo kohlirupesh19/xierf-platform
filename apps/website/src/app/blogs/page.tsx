@@ -58,7 +58,7 @@ export default async function BlogsPage({
 
         {/* Search & Category Filter */}
         <div className="mt-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <form action="/blogs" method="GET" className="flex w-full max-w-md items-center gap-2">
+          <form action="/blogs" method="GET" className="flex w-full max-w-md flex-col gap-2 sm:flex-row sm:items-center">
             {category && <input type="hidden" name="category" value={category} />}
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#525252]" aria-hidden="true" />
@@ -70,7 +70,7 @@ export default async function BlogsPage({
                 className="atomato-input h-[40px] w-full pl-10 pr-4 text-sm"
               />
             </div>
-            <button type="submit" className="atomato-btn-primary h-[40px] shrink-0 px-5 text-xs">
+            <button type="submit" className="atomato-btn-primary h-[40px] w-full shrink-0 px-5 text-xs sm:w-auto">
               Search
             </button>
           </form>

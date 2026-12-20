@@ -179,7 +179,7 @@ export function PolicyLayout({
         <aside className="hidden w-[260px] shrink-0 lg:sticky lg:top-24 lg:block">
           {renderSidebarLinks()}
         </aside>
-        <div className="min-w-0 flex-1">{children}</div>
+        <div className="w-full min-w-0 flex-1">{children}</div>
       </div>
     </div>
   );

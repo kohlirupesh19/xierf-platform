@@ -378,7 +378,7 @@ export function JournalHeader({
       {searchOpen && (
         <div id="header-search-drawer" className="border-t border-[#E5E5E5] bg-[#F7F7F7]">
           <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
-            <form onSubmit={handleSearchSubmit} className="flex items-center gap-2.5">
+            <form onSubmit={handleSearchSubmit} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#525252]" aria-hidden="true" />
                 <input
@@ -386,21 +386,23 @@ export function JournalHeader({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search articles, authors, keywords, or DOI across XIERF…"
+                  placeholder="Search articles, authors, keywords, or DOI…"
                   className="atomato-input w-full pl-11 pr-4"
                 />
               </div>
-              <button type="submit" className="atomato-btn-primary shrink-0">
-                Search
-              </button>
-              <button
-                type="button"
-                onClick={() => setSearchOpen(false)}
-                aria-label="Close search"
-                className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-full border border-[#D4D4D4] bg-[#FFFFFF] text-[#050505] hover:border-[#050505]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button type="submit" className="atomato-btn-primary flex-1 shrink-0 sm:flex-none">
+                  Search
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close search"
+                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-[#D4D4D4] bg-[#FFFFFF] text-[#050505] hover:border-[#050505]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </form>
           </div>
         </div>
