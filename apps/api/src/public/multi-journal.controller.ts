@@ -345,25 +345,168 @@ export class MultiJournalPublicController {
     };
   }
 
+  @Get('journals/:slug/pages')
+  async listJournalPages(@Param('slug') slug: string) {
+    const j = await this.prisma.journal.findFirst({
+      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      select: { id: true, slug: true },
+    });
+    if (!j) throw new NotFoundException('Journal not found');
+
+    const [globalPages, journalRows] = await Promise.all([
+      this.prisma.journalPage.findMany({
+        where: { journalId: null },
+        orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
+      }),
+      this.prisma.journalPage.findMany({
+        where: { journalId: j.id },
+        orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
+      }),
+    ]);
+
+    const prefix = `${j.slug}__`;
+    const overrideMap = new Map<string, (typeof journalRows)[number]>();
+    const customPages: Array<(typeof journalRows)[number]> = [];
+
+    for (const row of journalRows) {
+      const baseSlug = row.slug.startsWith(prefix) ? row.slug.slice(prefix.length) : row.slug;
+      if (row.isCustom) {
+        customPages.push(row);
+      } else {
+        overrideMap.set(baseSlug, row);
+      }
+    }
+
+    const resolved: Array<{
+      baseSlug: string;
+      title: string;
+      category: string;
+      summary: string | null;
+      displayOrder: number;
+      isVisibleInNav: boolean;
+      showInFooter: boolean;
+      showInSitemap: boolean;
+      navigationGroup: string;
+      isCustom: boolean;
+      sourceType: 'override' | 'custom' | 'template';
+      seoTitle: string | null;
+      seoDescription: string | null;
+      canonicalUrl: string | null;
+      updatedAt: string;
+    }> = [];
+
+    const seenSlugs = new Set<string>();
+
+    for (const gp of globalPages) {
+      const ov = overrideMap.get(gp.slug);
+      overrideMap.delete(gp.slug);
+      seenSlugs.add(gp.slug);
+      const effective = ov ?? gp;
+      // Draft override explicitly hides this page from public access
+      if (!effective.isPublished) continue;
+
+      resolved.push({
+        baseSlug: gp.slug,
+        title: effective.title,
+        category: effective.category,
+        summary: effective.summary,
+        displayOrder: effective.displayOrder,
+        isVisibleInNav: effective.isVisibleInNav,
+        showInFooter: effective.showInFooter,
+        showInSitemap: effective.showInSitemap,
+        navigationGroup: effective.navigationGroup,
+        isCustom: false,
+        sourceType: ov ? 'override' : 'template',
+        seoTitle: effective.seoTitle,
+        seoDescription: effective.seoDescription,
+        canonicalUrl: effective.canonicalUrl,
+        updatedAt: effective.updatedAt.toISOString(),
+      });
+    }
+
+    // Any remaining overrides (not matching a global template) or explicit custom pages
+    for (const [baseSlug, row] of overrideMap.entries()) {
+      if (seenSlugs.has(baseSlug) || !row.isPublished) continue;
+      seenSlugs.add(baseSlug);
+      resolved.push({
+        baseSlug,
+        title: row.title,
+        category: row.category,
+        summary: row.summary,
+        displayOrder: row.displayOrder,
+        isVisibleInNav: row.isVisibleInNav,
+        showInFooter: row.showInFooter,
+        showInSitemap: row.showInSitemap,
+        navigationGroup: row.navigationGroup,
+        isCustom: true,
+        sourceType: 'custom',
+        seoTitle: row.seoTitle,
+        seoDescription: row.seoDescription,
+        canonicalUrl: row.canonicalUrl,
+        updatedAt: row.updatedAt.toISOString(),
+      });
+    }
+
+    for (const row of customPages) {
+      const baseSlug = row.slug.startsWith(prefix) ? row.slug.slice(prefix.length) : row.slug;
+      if (seenSlugs.has(baseSlug) || !row.isPublished) continue;
+      seenSlugs.add(baseSlug);
+      resolved.push({
+        baseSlug,
+        title: row.title,
+        category: row.category,
+        summary: row.summary,
+        displayOrder: row.displayOrder,
+        isVisibleInNav: row.isVisibleInNav,
+        showInFooter: row.showInFooter,
+        showInSitemap: row.showInSitemap,
+        navigationGroup: row.navigationGroup,
+        isCustom: true,
+        sourceType: 'custom',
+        seoTitle: row.seoTitle,
+        seoDescription: row.seoDescription,
+        canonicalUrl: row.canonicalUrl,
+        updatedAt: row.updatedAt.toISOString(),
+      });
+    }
+
+    resolved.sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title));
+
+    return { data: resolved };
+  }
+
   @Get('journals/:slug/pages/:pageSlug')
   async getJournalPolicyPage(@Param('slug') slug: string, @Param('pageSlug') pageSlug: string) {
     const j = await this.prisma.journal.findFirst({
       where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
-      select: { id: true },
+      select: { id: true, slug: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
 
-    // Journal-specific override first, then global publisher policy template
-    const override = await this.prisma.journalPage.findFirst({
-      where: { journalId: j.id, slug: `${slug}__${pageSlug}`, isPublished: true },
+    // Journal-specific override or custom page first
+    const journalPage = await this.prisma.journalPage.findFirst({
+      where: { journalId: j.id, slug: `${j.slug}__${pageSlug}` },
     });
-    if (override) return override;
+    if (journalPage) {
+      // Explicit draft override hides the page from public access
+      if (!journalPage.isPublished) throw new NotFoundException('Page not found');
+      return {
+        ...journalPage,
+        baseSlug: pageSlug,
+        sourceType: journalPage.isCustom ? 'custom' : 'override',
+      };
+    }
 
+    // Fallback to published global template
     const globalPage = await this.prisma.journalPage.findFirst({
       where: { journalId: null, slug: pageSlug, isPublished: true },
     });
-    if (!globalPage) throw new NotFoundException('Policy page not found');
-    return globalPage;
+    if (!globalPage) throw new NotFoundException('Page not found');
+    return {
+      ...globalPage,
+      baseSlug: globalPage.slug,
+      sourceType: 'template',
+    };
   }
 
   @Get('calls-for-papers')

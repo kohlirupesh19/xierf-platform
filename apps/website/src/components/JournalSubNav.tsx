@@ -1,9 +1,18 @@
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
+import { listJournalPages } from '@/lib/api';
 import { Breadcrumbs } from './Breadcrumbs';
+import { JournalSubNavMenu, type JournalNavLink } from './JournalSubNavMenu';
 
-export function JournalSubNav({
+const BUILT_IN_SLUGS = new Set([
+  'about-the-journal',
+  'journal-information',
+  'editorial-board',
+  'author-guidelines',
+]);
+
+export async function JournalSubNav({
   journal,
   active,
 }: {
@@ -18,12 +27,16 @@ export function JournalSubNav({
     | 'articles'
     | 'author-guidelines'
     | 'ethics'
+    | 'policies'
     | 'apc'
     | 'submission'
-    | 'contact';
+    | 'contact'
+    | 'custom';
 }) {
   const base = `/journals/${journal.slug}`;
-  const navItems: Array<{ key: typeof active; label: string; href: string }> = [
+  const dynamicPages = await listJournalPages(journal.slug);
+
+  const coreItems: JournalNavLink[] = [
     { key: 'home', label: 'Journal Home', href: base },
     { key: 'about', label: 'About', href: `${base}/about` },
     { key: 'aim-and-scope', label: 'Aims & Scope', href: `${base}/aim-and-scope` },
@@ -32,10 +45,39 @@ export function JournalSubNav({
     { key: 'archives', label: 'Archives', href: `${base}/archives` },
     { key: 'articles', label: 'Articles', href: `${base}/articles` },
     { key: 'author-guidelines', label: 'Author Guidelines', href: `${base}/author-guidelines` },
-    { key: 'ethics', label: 'Publication Ethics', href: `${base}/policies/publication-ethics` },
     { key: 'apc', label: 'APC', href: `${base}/apc` },
     { key: 'contact', label: 'Contact', href: `${base}/contact` },
   ];
+
+  // Dynamically populate Policies dropdown with ALL published policy/ethics/author pages configured for this journal
+  const policyItems: JournalNavLink[] = dynamicPages
+    .filter(
+      (p) =>
+        p.isVisibleInNav &&
+        !p.isCustom &&
+        (p.navigationGroup === 'policies' ||
+          p.category === 'POLICY' ||
+          p.category === 'ETHICS' ||
+          (p.category === 'AUTHOR' && !BUILT_IN_SLUGS.has(p.baseSlug))),
+    )
+    .map((p) => ({
+      key: `policy-${p.baseSlug}`,
+      label: p.title,
+      href: `${base}/policies/${p.baseSlug}`,
+    }));
+
+  // Dynamically populate More dropdown with ALL published custom pages or extra main-nav pages
+  const customItems: JournalNavLink[] = dynamicPages
+    .filter(
+      (p) =>
+        p.isVisibleInNav &&
+        (p.isCustom || (p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug))),
+    )
+    .map((p) => ({
+      key: `custom-${p.baseSlug}`,
+      label: p.title,
+      href: p.isCustom ? `${base}/${p.baseSlug}` : `${base}/policies/${p.baseSlug}`,
+    }));
 
   return (
     <div className="border-b border-border-hairline bg-surface">
@@ -73,7 +115,7 @@ export function JournalSubNav({
               {...(journal.googleFormUrl.includes('://') && !journal.googleFormUrl.startsWith('mailto:')
                 ? { target: '_blank', rel: 'noopener noreferrer' }
                 : {})}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D8FD34] px-4 py-2 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
+              className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-[#D8FD34] px-4 py-2 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
             >
               <span>Submit Manuscript</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -81,31 +123,21 @@ export function JournalSubNav({
           ) : (
             <Link
               href={`${base}/submission`}
-              className="inline-flex shrink-0 items-center rounded border border-border-hairline bg-white px-4 py-2 font-sans text-xs font-medium text-navy-900 transition-colors hover:bg-white/70"
+              className="inline-flex w-fit shrink-0 items-center rounded border border-border-hairline bg-white px-4 py-2 font-sans text-xs font-medium text-navy-900 transition-colors hover:bg-white/70"
             >
               Submission Info
             </Link>
           )}
         </div>
 
-        <nav aria-label={`${journal.acronym} navigation`} className="-mb-px flex gap-1 overflow-x-auto">
-          {navItems.map((item) => {
-            const isActive = item.key === active;
-            return (
-              <Link
-                key={item.key}
-                href={item.href}
-                className={`whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
-                  isActive
-                    ? 'border-navy-900 text-navy-950'
-                    : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
-                }`}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+        <JournalSubNavMenu
+          journalAcronym={journal.acronym}
+          activeKey={active}
+          coreItems={coreItems}
+          policyItems={policyItems}
+          customItems={customItems}
+          policiesIndexHref={`${base}/policies`}
+        />
       </div>
     </div>
   );

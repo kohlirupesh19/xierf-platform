@@ -1,0 +1,162 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ChevronDown } from 'lucide-react';
+
+export interface JournalNavLink {
+  key: string;
+  label: string;
+  href: string;
+}
+
+export function JournalSubNavMenu({
+  journalAcronym,
+  activeKey,
+  coreItems,
+  policyItems,
+  customItems,
+  policiesIndexHref,
+}: {
+  journalAcronym: string;
+  activeKey: string;
+  coreItems: JournalNavLink[];
+  policyItems: JournalNavLink[];
+  customItems: JournalNavLink[];
+  policiesIndexHref: string;
+}) {
+  const [openMenu, setOpenMenu] = useState<'policies' | 'more' | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpenMenu(null);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  const isPoliciesActive = activeKey === 'ethics' || activeKey === 'policies';
+  const isMoreActive = activeKey === 'custom';
+
+  return (
+    <nav
+      ref={navRef}
+      aria-label={`${journalAcronym} navigation`}
+      className="-mb-px flex items-center gap-0.5 overflow-x-auto pb-0.5 lg:overflow-visible"
+    >
+      {coreItems.map((item) => {
+        const isActive = item.key === activeKey;
+        return (
+          <Link
+            key={item.key}
+            href={item.href}
+            className={`whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
+              isActive
+                ? 'border-navy-900 text-navy-950'
+                : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
+            }`}
+          >
+            {item.label}
+          </Link>
+        );
+      })}
+
+      {/* Dynamic Policies Dropdown populated from dashboard */}
+      {policyItems.length > 0 && (
+        <div
+          className="relative shrink-0"
+          onMouseEnter={() => setOpenMenu('policies')}
+          onMouseLeave={() => setOpenMenu((cur) => (cur === 'policies' ? null : cur))}
+        >
+          <button
+            type="button"
+            aria-expanded={openMenu === 'policies'}
+            onClick={() => setOpenMenu((cur) => (cur === 'policies' ? null : 'policies'))}
+            className={`inline-flex items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
+              isPoliciesActive
+                ? 'border-navy-900 text-navy-950'
+                : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
+            }`}
+          >
+            <span>Policies</span>
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          {openMenu === 'policies' && (
+            <ul className="fixed left-4 right-4 z-50 mt-0 max-h-[65vh] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-white p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)] lg:absolute lg:left-0 lg:right-auto lg:min-w-[17rem]">
+              <li>
+                <Link
+                  href={policiesIndexHref}
+                  onClick={() => setOpenMenu(null)}
+                  className="block rounded-[8px] border-b border-[#F0F0F0] px-3.5 py-2 font-sans text-xs font-bold uppercase tracking-[0.04em] text-[#050505] hover:bg-[#D8FD34]/40"
+                >
+                  All Policies ({policyItems.length})
+                </Link>
+              </li>
+              {policyItems.map((item) => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    onClick={() => setOpenMenu(null)}
+                    className="block rounded-[8px] px-3.5 py-2 font-sans text-sm text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]"
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Dynamic Custom / Extra Pages Dropdown populated from dashboard */}
+      {customItems.length > 0 && (
+        <div
+          className="relative shrink-0"
+          onMouseEnter={() => setOpenMenu('more')}
+          onMouseLeave={() => setOpenMenu((cur) => (cur === 'more' ? null : cur))}
+        >
+          <button
+            type="button"
+            aria-expanded={openMenu === 'more'}
+            onClick={() => setOpenMenu((cur) => (cur === 'more' ? null : 'more'))}
+            className={`inline-flex items-center gap-1 whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
+              isMoreActive
+                ? 'border-navy-900 text-navy-950'
+                : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
+            }`}
+          >
+            <span>More</span>
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          {openMenu === 'more' && (
+            <ul className="fixed left-4 right-4 z-50 mt-0 max-h-[65vh] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-white p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)] lg:absolute lg:right-0 lg:left-auto lg:min-w-[16rem]">
+              {customItems.map((item) => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    onClick={() => setOpenMenu(null)}
+                    className="block rounded-[8px] px-3.5 py-2 font-sans text-sm text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]"
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </nav>
+  );
+}

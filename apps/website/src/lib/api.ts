@@ -388,8 +388,37 @@ export async function getJournalBoard(slug: string): Promise<PublicEditorialMemb
   return res?.data ?? [];
 }
 
-export async function getJournalPolicyPage(slug: string, pageSlug: string): Promise<PublicPage | null> {
-  return apiGet<PublicPage>(
+export interface PublicJournalPageItem {
+  baseSlug: string;
+  title: string;
+  category: string;
+  summary: string | null;
+  displayOrder: number;
+  isVisibleInNav: boolean;
+  showInFooter: boolean;
+  showInSitemap: boolean;
+  navigationGroup: string;
+  isCustom: boolean;
+  sourceType: 'override' | 'custom' | 'template';
+  seoTitle: string | null;
+  seoDescription: string | null;
+  canonicalUrl: string | null;
+  updatedAt: string;
+}
+
+export async function listJournalPages(slug: string): Promise<PublicJournalPageItem[]> {
+  const res = await apiGet<{ data: PublicJournalPageItem[] }>(
+    `/journals/${encodeURIComponent(slug)}/pages`,
+    ['pages', 'journals'],
+  );
+  return res?.data ?? [];
+}
+
+export async function getJournalPolicyPage(
+  slug: string,
+  pageSlug: string,
+): Promise<(PublicPage & { baseSlug?: string; sourceType?: string; canonicalUrl?: string | null }) | null> {
+  return apiGet<PublicPage & { baseSlug?: string; sourceType?: string; canonicalUrl?: string | null }>(
     `/journals/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageSlug)}`,
     ['pages', 'journals'],
   );

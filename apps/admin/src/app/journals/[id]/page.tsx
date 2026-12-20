@@ -9,16 +9,9 @@ import { DashboardShell } from '@/components/DashboardShell';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
 import { apiRequest, ApiError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
+import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
 
-interface JournalPageItem {
-  baseSlug: string;
-  category: string;
-  title: string;
-  summary: string | null;
-  contentHtml: string;
-  isPublished: boolean;
-  isOverride: boolean;
-}
+type JournalPageItem = JournalPageRecord;
 
 export default function EditJournalPage() {
   const { id } = useParams<{ id: string }>();
@@ -342,42 +335,13 @@ export default function EditJournalPage() {
       )}
 
       {tab === 'pages' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <aside className="rounded border border-border-hairline bg-white p-3 lg:col-span-4">
-            <p className="mb-2 px-2 text-xs font-bold uppercase tracking-wide text-ink-muted">Select Page to Override</p>
-            <div className="max-h-[60vh] divide-y divide-border-hairline overflow-y-auto">
-              {pages.map((p) => (
-                <button
-                  key={p.baseSlug}
-                  type="button"
-                  onClick={() => selectPage(p.baseSlug)}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs transition-colors ${
-                    selectedSlug === p.baseSlug ? 'bg-surface font-semibold text-navy-950' : 'text-ink-muted hover:bg-slate-50'
-                  }`}
-                >
-                  <span className="truncate">{p.title}</span>
-                  {p.isOverride && <span className="shrink-0 rounded bg-gold-100 px-1.5 py-0.5 text-[10px] font-semibold text-navy-900">Custom</span>}
-                </button>
-              ))}
-            </div>
-          </aside>
-
-          <form onSubmit={handleSavePage} className="space-y-4 rounded border border-border-hairline bg-white p-5 lg:col-span-8">
-            <div className="flex items-center justify-between border-b border-border-hairline pb-2">
-              <h2 className="text-sm font-bold text-navy-900">Editing: <span className="font-mono">{selectedSlug}</span></h2>
-              <span className="text-xs text-ink-muted">Overrides global template for {form.acronym}</span>
-            </div>
-            <div><label className="block text-xs font-semibold">Page Title</label><input required value={pageDraft.title} onChange={(e) => setPageDraft({ ...pageDraft, title: e.target.value })} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
-            <div><label className="block text-xs font-semibold">Summary</label><input value={pageDraft.summary} onChange={(e) => setPageDraft({ ...pageDraft, summary: e.target.value })} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
-            <div><label className="block text-xs font-semibold">Content (HTML / Safe Markup)</label><textarea rows={12} required value={pageDraft.contentHtml} onChange={(e) => setPageDraft({ ...pageDraft, contentHtml: e.target.value })} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs" /></div>
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-xs font-medium"><input type="checkbox" checked={pageDraft.isPublished} onChange={(e) => setPageDraft({ ...pageDraft, isPublished: e.target.checked })} /> Published</label>
-              <button type="submit" disabled={savingPage} className="inline-flex items-center gap-2 rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60">
-                <Save className="h-3.5 w-3.5" /> {savingPage ? 'Saving…' : `Save ${form.acronym} Page Override`}
-              </button>
-            </div>
-          </form>
-        </div>
+        <JournalPagesManager
+          journalId={id}
+          journalSlug={form.slug || ''}
+          journalAcronym={form.acronym || 'Journal'}
+          pages={pages}
+          onReload={load}
+        />
       )}
 
       {tab === 'content' && (

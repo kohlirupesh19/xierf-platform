@@ -786,24 +786,32 @@ model EditorialBoardMember {
 }
 
 model JournalPage {
-  id             String       @id @default(uuid()) @db.Uuid
-  journalId      String?      @map("journal_id") @db.Uuid
-  slug           String       @unique
-  title          String
-  category       PageCategory @default(POLICY)
-  summary        String?
-  contentHtml    String       @map("content_html")
-  seoTitle       String?      @map("seo_title")
-  seoDescription String?      @map("seo_description")
-  displayOrder   Int          @default(0) @map("display_order")
-  isPublished    Boolean      @default(false) @map("is_published")
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  id              String       @id @default(uuid()) @db.Uuid
+  journalId       String?      @map("journal_id") @db.Uuid
+  slug            String       @unique
+  title           String
+  category        PageCategory @default(POLICY)
+  summary         String?
+  contentHtml     String       @map("content_html")
+  seoTitle        String?      @map("seo_title")
+  seoDescription  String?      @map("seo_description")
+  canonicalUrl    String?      @map("canonical_url")
+  displayOrder    Int          @default(0) @map("display_order")
+  isPublished     Boolean      @default(false) @map("is_published")
+  isVisibleInNav  Boolean      @default(true) @map("is_visible_in_nav")
+  showInFooter    Boolean      @default(false) @map("show_in_footer")
+  showInSitemap   Boolean      @default(true) @map("show_in_sitemap")
+  navigationGroup String       @default("policies") @map("navigation_group")
+  isCustom        Boolean      @default(false) @map("is_custom")
+  publishedAt     DateTime?    @map("published_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
 
   journal Journal? @relation(fields: [journalId], references: [id], onDelete: Cascade)
 
   @@index([journalId])
   @@index([category, isPublished])
+  @@index([journalId, isPublished, displayOrder])
   @@map("journal_pages")
 }
 

@@ -1,5 +1,6 @@
 import type { MetadataRoute } from 'next';
 import {
+  listJournalPages,
   listPublicJournals,
   listPublishedArticles,
   listPublishedBlogs,
@@ -69,6 +70,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }));
 
+  const dynamicJournalPageArrays = await Promise.all(
+    journalsRes.data.map(async (j) => {
+      const jPages = await listJournalPages(j.slug);
+      return jPages
+        .filter((p) => p.showInSitemap !== false)
+        .map((p) => ({
+          url: p.isCustom
+            ? `${SITE_URL}/journals/${j.slug}/${p.baseSlug}`
+            : `${SITE_URL}/journals/${j.slug}/policies/${p.baseSlug}`,
+          lastModified: p.updatedAt ? new Date(p.updatedAt) : now,
+          changeFrequency: 'monthly' as const,
+          priority: 0.65,
+        }));
+    }),
+  );
+
   const journalRoutes: MetadataRoute.Sitemap = journalsRes.data.flatMap((j) => [
     { url: `${SITE_URL}/journals/${j.slug}`, lastModified: now, changeFrequency: 'weekly' as const, priority: 0.9 },
     { url: `${SITE_URL}/journals/${j.slug}/about`, lastModified: now, changeFrequency: 'monthly' as const, priority: 0.75 },
@@ -78,10 +95,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/journals/${j.slug}/archives`, lastModified: now, changeFrequency: 'weekly' as const, priority: 0.75 },
     { url: `${SITE_URL}/journals/${j.slug}/articles`, lastModified: now, changeFrequency: 'daily' as const, priority: 0.8 },
     { url: `${SITE_URL}/journals/${j.slug}/author-guidelines`, lastModified: now, changeFrequency: 'monthly' as const, priority: 0.7 },
+    { url: `${SITE_URL}/journals/${j.slug}/policies`, lastModified: now, changeFrequency: 'weekly' as const, priority: 0.7 },
     { url: `${SITE_URL}/journals/${j.slug}/apc`, lastModified: now, changeFrequency: 'monthly' as const, priority: 0.65 },
     { url: `${SITE_URL}/journals/${j.slug}/submission`, lastModified: now, changeFrequency: 'monthly' as const, priority: 0.75 },
     { url: `${SITE_URL}/journals/${j.slug}/contact`, lastModified: now, changeFrequency: 'monthly' as const, priority: 0.6 },
-  ]);
+  ]).concat(dynamicJournalPageArrays.flat());
 
   const blogRoutes: MetadataRoute.Sitemap = blogs.map((post) => ({
     url: `${SITE_URL}/blogs/${post.slug}`,

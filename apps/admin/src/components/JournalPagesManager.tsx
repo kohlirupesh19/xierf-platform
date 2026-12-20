@@ -1,0 +1,700 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ExternalLink,
+  Eye,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
+
+export interface JournalPageRecord {
+  id?: string;
+  baseSlug: string;
+  category: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+  title: string;
+  summary: string | null;
+  contentHtml: string;
+  isPublished: boolean;
+  isVisibleInNav: boolean;
+  showInFooter: boolean;
+  showInSitemap: boolean;
+  navigationGroup: string;
+  displayOrder: number;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  canonicalUrl: string | null;
+  isOverride: boolean;
+  isCustom: boolean;
+  sourceType: 'override' | 'custom' | 'template';
+  updatedAt?: string;
+}
+
+type FilterMode = 'all' | 'published' | 'draft' | 'hidden' | 'override' | 'custom';
+
+function slugifyTitle(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export function JournalPagesManager({
+  journalId,
+  journalSlug,
+  journalAcronym,
+  pages,
+  onReload,
+}: {
+  journalId: string;
+  journalSlug: string;
+  journalAcronym: string;
+  pages: JournalPageRecord[];
+  onReload: () => Promise<void>;
+}) {
+  const [selectedSlug, setSelectedSlug] = useState<string>(pages[0]?.baseSlug || '');
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<FilterMode>('all');
+  const [previewMode, setPreviewMode] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const selectedPage = useMemo(
+    () => pages.find((p) => p.baseSlug === selectedSlug) || pages[0] || null,
+    [pages, selectedSlug],
+  );
+
+  const [draft, setDraft] = useState<{
+    title: string;
+    summary: string;
+    contentHtml: string;
+    category: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+    isPublished: boolean;
+    isVisibleInNav: boolean;
+    showInFooter: boolean;
+    showInSitemap: boolean;
+    navigationGroup: string;
+    displayOrder: number;
+    seoTitle: string;
+    seoDescription: string;
+    canonicalUrl: string;
+  }>(() => ({
+    title: selectedPage?.title || '',
+    summary: selectedPage?.summary || '',
+    contentHtml: selectedPage?.contentHtml || '',
+    category: selectedPage?.category || 'POLICY',
+    isPublished: selectedPage?.isPublished ?? true,
+    isVisibleInNav: selectedPage?.isVisibleInNav ?? true,
+    showInFooter: selectedPage?.showInFooter ?? false,
+    showInSitemap: selectedPage?.showInSitemap ?? true,
+    navigationGroup: selectedPage?.navigationGroup || 'policies',
+    displayOrder: selectedPage?.displayOrder ?? 0,
+    seoTitle: selectedPage?.seoTitle || '',
+    seoDescription: selectedPage?.seoDescription || '',
+    canonicalUrl: selectedPage?.canonicalUrl || '',
+  }));
+
+  const [newPage, setNewPage] = useState({
+    title: '',
+    slug: '',
+    summary: '',
+    contentHtml: '<p></p>',
+    category: 'GENERAL' as 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL',
+    navigationGroup: 'main',
+    isPublished: false,
+    isVisibleInNav: true,
+    showInFooter: false,
+    showInSitemap: true,
+  });
+
+  function loadPageIntoDraft(p: JournalPageRecord) {
+    setSelectedSlug(p.baseSlug);
+    setDraft({
+      title: p.title,
+      summary: p.summary || '',
+      contentHtml: p.contentHtml,
+      category: p.category,
+      isPublished: p.isPublished,
+      isVisibleInNav: p.isVisibleInNav ?? true,
+      showInFooter: p.showInFooter ?? false,
+      showInSitemap: p.showInSitemap ?? true,
+      navigationGroup: p.navigationGroup || (p.isCustom ? 'main' : 'policies'),
+      displayOrder: p.displayOrder ?? 0,
+      seoTitle: p.seoTitle || '',
+      seoDescription: p.seoDescription || '',
+      canonicalUrl: p.canonicalUrl || '',
+    });
+    setDirty(false);
+    setPreviewMode(false);
+    setError(null);
+    setSuccess(null);
+  }
+
+  function handleSelectPage(p: JournalPageRecord) {
+    if (dirty && !window.confirm('You have unsaved changes. Switch pages and discard them?')) {
+      return;
+    }
+    loadPageIntoDraft(p);
+  }
+
+  function updateDraft<K extends keyof typeof draft>(key: K, value: (typeof draft)[K]) {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+    setDirty(true);
+  }
+
+  const filteredPages = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return pages.filter((p) => {
+      if (filter === 'published' && !p.isPublished) return false;
+      if (filter === 'draft' && p.isPublished) return false;
+      if (filter === 'hidden' && (p.isVisibleInNav ?? true)) return false;
+      if (filter === 'override' && !p.isOverride) return false;
+      if (filter === 'custom' && !p.isCustom) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.baseSlug.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+      );
+    });
+  }, [pages, search, filter]);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedPage) return;
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiRequest(`/admin/journals/${journalId}/pages/${selectedPage.baseSlug}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: draft.title.trim(),
+          summary: draft.summary.trim() || null,
+          contentHtml: draft.contentHtml,
+          category: draft.category,
+          isPublished: draft.isPublished,
+          isVisibleInNav: draft.isVisibleInNav,
+          showInFooter: draft.showInFooter,
+          showInSitemap: draft.showInSitemap,
+          navigationGroup: draft.navigationGroup,
+          displayOrder: Number(draft.displayOrder) || 0,
+          seoTitle: draft.seoTitle.trim() || null,
+          seoDescription: draft.seoDescription.trim() || null,
+          canonicalUrl: draft.canonicalUrl.trim() || null,
+        }),
+      });
+      setDirty(false);
+      setSuccess(`Saved "${draft.title}" for ${journalAcronym} and synced with the live website.`);
+      await onReload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to save page.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreateCustom(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const created = await apiRequest<JournalPageRecord>(`/admin/journals/${journalId}/pages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newPage.title.trim(),
+          slug: (newPage.slug || slugifyTitle(newPage.title)).trim(),
+          summary: newPage.summary.trim() || null,
+          contentHtml: newPage.contentHtml,
+          category: newPage.category,
+          navigationGroup: newPage.navigationGroup,
+          isPublished: newPage.isPublished,
+          isVisibleInNav: newPage.isVisibleInNav,
+          showInFooter: newPage.showInFooter,
+          showInSitemap: newPage.showInSitemap,
+          displayOrder: pages.length * 10 + 10,
+        }),
+      });
+      setShowAddModal(false);
+      setNewPage({
+        title: '',
+        slug: '',
+        summary: '',
+        contentHtml: '<p></p>',
+        category: 'GENERAL',
+        navigationGroup: 'main',
+        isPublished: false,
+        isVisibleInNav: true,
+        showInFooter: false,
+        showInSitemap: true,
+      });
+      await onReload();
+      loadPageIntoDraft(created);
+      setSuccess(`Custom page "${created.title}" created for ${journalAcronym}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create custom page.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRemove() {
+    if (!selectedPage) return;
+    setConfirmRemove(false);
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiRequest(`/admin/journals/${journalId}/pages/${selectedPage.baseSlug}`, {
+        method: 'DELETE',
+      });
+      setDirty(false);
+      setSuccess(
+        selectedPage.isCustom
+          ? `Custom page "${selectedPage.title}" permanently deleted.`
+          : `Override removed. "${selectedPage.title}" now inherits the global template again.`,
+      );
+      await onReload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to remove page.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moveOrder(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= pages.length) return;
+    const reordered = [...pages];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+
+    setReordering(true);
+    setError(null);
+    try {
+      await apiRequest(`/admin/journals/${journalId}/pages/reorder`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          items: reordered.map((p, idx) => ({
+            baseSlug: p.baseSlug,
+            displayOrder: (idx + 1) * 10,
+          })),
+        }),
+      });
+      setSuccess('Page order saved and synced.');
+      await onReload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to reorder pages.');
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  const publicUrl = selectedPage
+    ? selectedPage.isCustom
+      ? `${WEBSITE_URL}/journals/${journalSlug}/${selectedPage.baseSlug}`
+      : `${WEBSITE_URL}/journals/${journalSlug}/policies/${selectedPage.baseSlug}`
+    : `${WEBSITE_URL}/journals/${journalSlug}`;
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-white p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search pages…"
+              className="rounded border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as FilterMode)}
+            className="rounded border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-navy-900"
+          >
+            <option value="all">All Pages ({pages.length})</option>
+            <option value="published">Published</option>
+            <option value="draft">Drafts</option>
+            <option value="hidden">Hidden from Nav</option>
+            <option value="override">Journal Overrides</option>
+            <option value="custom">Custom Pages</option>
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`${WEBSITE_URL}/journals/${journalSlug}/policies`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded border border-border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-surface"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> View Live Policies
+          </a>
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-800"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Custom Page
+          </button>
+        </div>
+      </div>
+
+      {error && <div className="rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">{error}</div>}
+      {success && <div className="rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">{success}</div>}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Page List */}
+        <aside className="rounded border border-border-hairline bg-white p-2 lg:col-span-4">
+          <div className="max-h-[70vh] divide-y divide-border-hairline overflow-y-auto">
+            {filteredPages.length === 0 ? (
+              <p className="p-4 text-center text-xs text-ink-muted">No pages match this filter.</p>
+            ) : (
+              filteredPages.map((p) => {
+                const fullIndex = pages.findIndex((x) => x.baseSlug === p.baseSlug);
+                const active = selectedPage?.baseSlug === p.baseSlug;
+                return (
+                  <div
+                    key={p.baseSlug}
+                    className={`flex items-start justify-between gap-2 px-2.5 py-2.5 transition-colors ${
+                      active ? 'bg-surface' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPage(p)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className={`truncate text-xs ${active ? 'font-bold text-navy-950' : 'font-medium text-navy-900'}`}>
+                        {p.title}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-ink-muted">/{p.baseSlug}</p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {p.isCustom ? (
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-blue-900">Custom</span>
+                        ) : p.isOverride ? (
+                          <span className="rounded bg-gold-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-navy-900">Override</span>
+                        ) : (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-600">Template</span>
+                        )}
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${p.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                          {p.isPublished ? 'Published' : 'Draft'}
+                        </span>
+                        {!(p.isVisibleInNav ?? true) && (
+                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-700">Hidden</span>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 flex-col gap-0.5">
+                      <button
+                        type="button"
+                        disabled={reordering || fullIndex <= 0}
+                        onClick={() => void moveOrder(fullIndex, -1)}
+                        title="Move up"
+                        className="rounded p-0.5 text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reordering || fullIndex === pages.length - 1}
+                        onClick={() => void moveOrder(fullIndex, 1)}
+                        title="Move down"
+                        className="rounded p-0.5 text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Page Editor */}
+        {selectedPage ? (
+          <form onSubmit={handleSave} className="space-y-4 rounded border border-border-hairline bg-white p-5 lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-navy-900">
+                  Editing: <span className="font-mono">{selectedPage.baseSlug}</span>
+                </h2>
+                <p className="text-[11px] text-ink-muted">
+                  {selectedPage.isCustom
+                    ? `Custom page belonging only to ${journalAcronym}`
+                    : selectedPage.isOverride
+                      ? `Overrides global template for ${journalAcronym}`
+                      : `Inheriting global template — saving creates an override for ${journalAcronym}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded border border-border-hairline px-2.5 py-1 text-xs font-semibold text-navy-900 hover:bg-surface"
+                >
+                  <Eye className="h-3.5 w-3.5" /> {previewMode ? 'Edit HTML' : 'Preview'}
+                </button>
+                <a
+                  href={publicUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded border border-border-hairline px-2.5 py-1 text-xs font-semibold text-navy-900 hover:bg-surface"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Live
+                </a>
+                {(selectedPage.isCustom || selectedPage.isOverride) && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemove(true)}
+                    className="inline-flex items-center gap-1 rounded border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    {selectedPage.isCustom ? <Trash2 className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    <span>{selectedPage.isCustom ? 'Delete' : 'Restore Template'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold">Page Title</label>
+                <input
+                  required
+                  value={draft.title}
+                  onChange={(e) => updateDraft('title', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold">Summary</label>
+                <input
+                  value={draft.summary}
+                  onChange={(e) => updateDraft('summary', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">Category</label>
+                <select
+                  value={draft.category}
+                  onChange={(e) => updateDraft('category', e.target.value as typeof draft.category)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="ABOUT">About</option>
+                  <option value="POLICY">Policy</option>
+                  <option value="ETHICS">Ethics</option>
+                  <option value="AUTHOR">Author Guidelines</option>
+                  <option value="GENERAL">General / Custom</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">Navigation Group</label>
+                <select
+                  value={draft.navigationGroup}
+                  onChange={(e) => updateDraft('navigationGroup', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="policies">Policies Dropdown</option>
+                  <option value="main">More / Custom Pages Dropdown</option>
+                  <option value="footer">Footer Only</option>
+                  <option value="hidden">Unlisted (Direct URL Only)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold">Content (HTML / Safe Markup)</label>
+              {previewMode ? (
+                <div
+                  className="academic-prose mt-1 max-h-[340px] overflow-y-auto rounded border border-slate-300 bg-slate-50 p-4 text-sm"
+                  dangerouslySetInnerHTML={{ __html: draft.contentHtml }}
+                />
+              ) : (
+                <textarea
+                  rows={12}
+                  required
+                  value={draft.contentHtml}
+                  onChange={(e) => updateDraft('contentHtml', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded border border-border-hairline bg-surface p-3 sm:grid-cols-4">
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input type="checkbox" checked={draft.isPublished} onChange={(e) => updateDraft('isPublished', e.target.checked)} />
+                Published
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input type="checkbox" checked={draft.isVisibleInNav} onChange={(e) => updateDraft('isVisibleInNav', e.target.checked)} />
+                Show in Nav
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input type="checkbox" checked={draft.showInFooter} onChange={(e) => updateDraft('showInFooter', e.target.checked)} />
+                Show in Footer
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input type="checkbox" checked={draft.showInSitemap} onChange={(e) => updateDraft('showInSitemap', e.target.checked)} />
+                In Sitemap
+              </label>
+            </div>
+
+            <details className="rounded border border-border-hairline p-3">
+              <summary className="cursor-pointer text-xs font-bold text-navy-900">SEO Settings (Optional)</summary>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-semibold">SEO Title</label>
+                  <input value={draft.seoTitle} onChange={(e) => updateDraft('seoTitle', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold">Canonical URL</label>
+                  <input value={draft.canonicalUrl} onChange={(e) => updateDraft('canonicalUrl', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold">Meta Description</label>
+                  <textarea rows={2} value={draft.seoDescription} onChange={(e) => updateDraft('seoDescription', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                </div>
+              </div>
+            </details>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-ink-muted">
+                {dirty ? 'Unsaved changes' : 'All changes saved'}
+              </span>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? 'Saving…' : selectedPage.isCustom ? 'Save Custom Page' : `Save ${journalAcronym} Page Override`}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="rounded border border-border-hairline bg-white p-10 text-center text-sm text-ink-muted lg:col-span-8">
+            Select a page to edit or create a custom page.
+          </div>
+        )}
+      </div>
+
+      {/* Add Custom Page Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form onSubmit={handleCreateCustom} className="w-full max-w-2xl space-y-4 rounded-lg border border-border-hairline bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-border-hairline pb-3">
+              <h3 className="text-base font-bold text-navy-950">Add Custom Page for {journalAcronym}</h3>
+              <button type="button" onClick={() => setShowAddModal(false)} className="rounded p-1 hover:bg-surface">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold">Page Title *</label>
+                <input
+                  required
+                  value={newPage.title}
+                  onChange={(e) => {
+                    const title = e.target.value;
+                    setNewPage((prev) => ({
+                      ...prev,
+                      title,
+                      slug: prev.slug || slugifyTitle(title),
+                    }));
+                  }}
+                  placeholder="e.g. Research Highlights"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">URL Slug *</label>
+                <input
+                  required
+                  value={newPage.slug}
+                  onChange={(e) => setNewPage((prev) => ({ ...prev, slug: slugifyTitle(e.target.value) }))}
+                  placeholder="research-highlights"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">Category</label>
+                <select value={newPage.category} onChange={(e) => setNewPage((prev) => ({ ...prev, category: e.target.value as typeof prev.category }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs">
+                  <option value="GENERAL">General / Custom</option>
+                  <option value="POLICY">Policy</option>
+                  <option value="ETHICS">Ethics</option>
+                  <option value="AUTHOR">Author Guidelines</option>
+                  <option value="ABOUT">About</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">Navigation Group</label>
+                <select value={newPage.navigationGroup} onChange={(e) => setNewPage((prev) => ({ ...prev, navigationGroup: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs">
+                  <option value="main">More / Custom Pages Dropdown</option>
+                  <option value="policies">Policies Dropdown</option>
+                  <option value="footer">Footer Only</option>
+                  <option value="hidden">Unlisted (Direct URL Only)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold">Summary</label>
+                <input value={newPage.summary} onChange={(e) => setNewPage((prev) => ({ ...prev, summary: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold">Content (HTML / Safe Markup) *</label>
+                <textarea rows={6} required value={newPage.contentHtml} onChange={(e) => setNewPage((prev) => ({ ...prev, contentHtml: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={newPage.isPublished} onChange={(e) => setNewPage((prev) => ({ ...prev, isPublished: e.target.checked }))} /> Publish immediately</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={newPage.isVisibleInNav} onChange={(e) => setNewPage((prev) => ({ ...prev, isVisibleInNav: e.target.checked }))} /> Show in Navigation</label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowAddModal(false)} className="rounded border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button>
+              <button type="submit" disabled={saving} className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60">
+                {saving ? 'Creating…' : 'Create Page'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmRemove}
+        title={selectedPage?.isCustom ? 'Delete Custom Page' : 'Remove Journal Override'}
+        message={
+          selectedPage?.isCustom
+            ? `Are you sure you want to permanently delete "${selectedPage?.title}" from ${journalAcronym}?`
+            : `Remove your override for "${selectedPage?.title}" and restore the global template version for ${journalAcronym}?`
+        }
+        confirmLabel={selectedPage?.isCustom ? 'Delete Page' : 'Restore Template'}
+        destructive={Boolean(selectedPage?.isCustom)}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={() => void handleRemove()}
+      />
+    </div>
+  );
+}

@@ -27,6 +27,17 @@ import { CurrentAdmin, RequirePermissions } from '../common/decorators';
 import { validateWithZod } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
 import { PreviewTokenService } from '../common/preview-token.service';
+import { sanitizeCmsHtml } from '../common/security';
+
+function normalizePageSlug(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
 
 @Controller('admin/journals')
 @UseGuards(SessionAuthGuard, CsrfGuard, PermissionsGuard)
@@ -429,7 +440,7 @@ export class JournalsController {
     const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
     if (!journal) throw new NotFoundException('Journal not found');
 
-    const [globalPages, overrides] = await Promise.all([
+    const [globalPages, journalRows] = await Promise.all([
       this.prisma.journalPage.findMany({
         where: { journalId: null },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
@@ -440,22 +451,251 @@ export class JournalsController {
       }),
     ]);
 
-    const overrideMap = new Map(overrides.map((o) => [o.slug.replace(`${journal.slug}__`, ''), o]));
-    return {
-      data: globalPages.map((gp) => {
-        const ov = overrideMap.get(gp.slug);
-        return {
-          baseSlug: gp.slug,
-          category: gp.category,
-          title: ov?.title ?? gp.title,
-          summary: ov?.summary ?? gp.summary,
-          contentHtml: ov?.contentHtml ?? gp.contentHtml,
-          isPublished: ov?.isPublished ?? gp.isPublished,
-          isOverride: Boolean(ov),
-          updatedAt: (ov ?? gp).updatedAt,
-        };
-      }),
-    };
+    const prefix = `${journal.slug}__`;
+    const overrideMap = new Map<string, (typeof journalRows)[number]>();
+    const customPages: Array<(typeof journalRows)[number]> = [];
+
+    for (const row of journalRows) {
+      const baseSlug = row.slug.startsWith(prefix) ? row.slug.slice(prefix.length) : row.slug;
+      if (row.isCustom) {
+        customPages.push(row);
+      } else {
+        overrideMap.set(baseSlug, row);
+      }
+    }
+
+    const items = globalPages.map((gp) => {
+      const ov = overrideMap.get(gp.slug);
+      overrideMap.delete(gp.slug);
+      const effective = ov ?? gp;
+      return {
+        id: effective.id,
+        baseSlug: gp.slug,
+        category: effective.category,
+        title: effective.title,
+        summary: effective.summary,
+        contentHtml: effective.contentHtml,
+        isPublished: effective.isPublished,
+        isVisibleInNav: effective.isVisibleInNav,
+        showInFooter: effective.showInFooter,
+        showInSitemap: effective.showInSitemap,
+        navigationGroup: effective.navigationGroup,
+        displayOrder: effective.displayOrder,
+        seoTitle: effective.seoTitle,
+        seoDescription: effective.seoDescription,
+        canonicalUrl: effective.canonicalUrl,
+        isOverride: Boolean(ov),
+        isCustom: false,
+        sourceType: (ov ? 'override' : 'template') as 'override' | 'custom' | 'template',
+        updatedAt: effective.updatedAt,
+      };
+    });
+
+    // Include journal-specific custom pages (and any orphaned overrides)
+    for (const [baseSlug, row] of overrideMap.entries()) {
+      items.push({
+        id: row.id,
+        baseSlug,
+        category: row.category,
+        title: row.title,
+        summary: row.summary,
+        contentHtml: row.contentHtml,
+        isPublished: row.isPublished,
+        isVisibleInNav: row.isVisibleInNav,
+        showInFooter: row.showInFooter,
+        showInSitemap: row.showInSitemap,
+        navigationGroup: row.navigationGroup,
+        displayOrder: row.displayOrder,
+        seoTitle: row.seoTitle,
+        seoDescription: row.seoDescription,
+        canonicalUrl: row.canonicalUrl,
+        isOverride: true,
+        isCustom: true,
+        sourceType: 'custom',
+        updatedAt: row.updatedAt,
+      });
+    }
+
+    for (const row of customPages) {
+      const baseSlug = row.slug.startsWith(prefix) ? row.slug.slice(prefix.length) : row.slug;
+      items.push({
+        id: row.id,
+        baseSlug,
+        category: row.category,
+        title: row.title,
+        summary: row.summary,
+        contentHtml: row.contentHtml,
+        isPublished: row.isPublished,
+        isVisibleInNav: row.isVisibleInNav,
+        showInFooter: row.showInFooter,
+        showInSitemap: row.showInSitemap,
+        navigationGroup: row.navigationGroup,
+        displayOrder: row.displayOrder,
+        seoTitle: row.seoTitle,
+        seoDescription: row.seoDescription,
+        canonicalUrl: row.canonicalUrl,
+        isOverride: false,
+        isCustom: true,
+        sourceType: 'custom',
+        updatedAt: row.updatedAt,
+      });
+    }
+
+    items.sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title));
+
+    return { data: items };
+  }
+
+  @Post(':id/pages')
+  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
+  async createCustomJournalPage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body()
+    body: {
+      title: string;
+      slug?: string;
+      summary?: string | null;
+      contentHtml: string;
+      category?: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+      isPublished?: boolean;
+      isVisibleInNav?: boolean;
+      showInFooter?: boolean;
+      showInSitemap?: boolean;
+      navigationGroup?: string;
+      displayOrder?: number;
+      seoTitle?: string | null;
+      seoDescription?: string | null;
+      canonicalUrl?: string | null;
+    },
+    @CurrentAdmin() admin: { id: string; email: string },
+    @Req() req: Request,
+  ) {
+    const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
+    if (!journal) throw new NotFoundException('Journal not found');
+
+    const title = (body.title || '').trim();
+    if (title.length < 2) throw new BadRequestException('Page title must be at least 2 characters.');
+
+    const baseSlug = normalizePageSlug(body.slug?.trim() || title);
+    if (!baseSlug) throw new BadRequestException('A valid URL slug is required.');
+
+    const fullSlug = `${journal.slug}__${baseSlug}`;
+    const [existingJournalPage, existingGlobal] = await Promise.all([
+      this.prisma.journalPage.findUnique({ where: { slug: fullSlug }, select: { id: true } }),
+      this.prisma.journalPage.findFirst({ where: { journalId: null, slug: baseSlug }, select: { id: true } }),
+    ]);
+
+    if (existingJournalPage || existingGlobal) {
+      throw new ConflictException(`A page with slug "${baseSlug}" already exists for this journal.`);
+    }
+
+    const isPublished = body.isPublished ?? false;
+    const saved = await this.prisma.journalPage.create({
+      data: {
+        journalId: id,
+        slug: fullSlug,
+        title,
+        category: body.category ?? 'GENERAL',
+        summary: body.summary?.trim() || null,
+        contentHtml: sanitizeCmsHtml(body.contentHtml || ''),
+        seoTitle: body.seoTitle?.trim() || null,
+        seoDescription: body.seoDescription?.trim() || null,
+        canonicalUrl: body.canonicalUrl?.trim() || null,
+        displayOrder: Number.isFinite(body.displayOrder) ? Number(body.displayOrder) : 200,
+        isPublished,
+        isVisibleInNav: body.isVisibleInNav ?? true,
+        showInFooter: body.showInFooter ?? false,
+        showInSitemap: body.showInSitemap ?? true,
+        navigationGroup: body.navigationGroup?.trim() || 'main',
+        isCustom: true,
+        publishedAt: isPublished ? new Date() : null,
+      },
+    });
+
+    await this.audit.log({
+      actorId: admin.id,
+      actorEmail: admin.email,
+      action: 'journal.page.created',
+      resourceType: 'JournalPage',
+      resourceId: saved.id,
+      ipAddress: req.ip,
+      metadata: { journalSlug: journal.slug, baseSlug, isCustom: true },
+    });
+
+    await this.revalidation.revalidatePaths(
+      [`/journals/${journal.slug}`, `/journals/${journal.slug}/${baseSlug}`, `/journals/${journal.slug}/policies`, '/sitemap.xml'],
+      ['pages', 'journals'],
+      'journal.page.created',
+    );
+
+    return { ...saved, baseSlug, sourceType: 'custom' };
+  }
+
+  @Patch(':id/pages/reorder')
+  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
+  async reorderJournalPages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { items: Array<{ baseSlug: string; displayOrder: number }> },
+    @CurrentAdmin() admin: { id: string; email: string },
+    @Req() req: Request,
+  ) {
+    const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
+    if (!journal) throw new NotFoundException('Journal not found');
+    if (!Array.isArray(body?.items) || body.items.length === 0) {
+      throw new BadRequestException('Items array is required.');
+    }
+
+    for (const item of body.items) {
+      const fullSlug = `${journal.slug}__${item.baseSlug}`;
+      const existing = await this.prisma.journalPage.findUnique({ where: { slug: fullSlug } });
+      if (existing) {
+        await this.prisma.journalPage.update({
+          where: { id: existing.id },
+          data: { displayOrder: item.displayOrder },
+        });
+      } else {
+        const base = await this.prisma.journalPage.findFirst({ where: { journalId: null, slug: item.baseSlug } });
+        if (base) {
+          await this.prisma.journalPage.create({
+            data: {
+              journalId: id,
+              slug: fullSlug,
+              title: base.title,
+              category: base.category,
+              summary: base.summary,
+              contentHtml: base.contentHtml,
+              seoTitle: base.seoTitle,
+              seoDescription: base.seoDescription,
+              displayOrder: item.displayOrder,
+              isPublished: base.isPublished,
+              isVisibleInNav: base.isVisibleInNav,
+              showInFooter: base.showInFooter,
+              showInSitemap: base.showInSitemap,
+              navigationGroup: base.navigationGroup,
+              isCustom: false,
+            },
+          });
+        }
+      }
+    }
+
+    await this.audit.log({
+      actorId: admin.id,
+      actorEmail: admin.email,
+      action: 'journal.pages.reordered',
+      resourceType: 'Journal',
+      resourceId: id,
+      ipAddress: req.ip,
+      metadata: { count: body.items.length },
+    });
+
+    await this.revalidation.revalidatePaths(
+      [`/journals/${journal.slug}`, `/journals/${journal.slug}/policies`, '/sitemap.xml'],
+      ['pages', 'journals'],
+      'journal.pages.reordered',
+    );
+
+    return { ok: true };
   }
 
   @Put(':id/pages/:pageSlug')
@@ -463,7 +703,22 @@ export class JournalsController {
   async upsertJournalPage(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('pageSlug') pageSlug: string,
-    @Body() body: { title: string; summary?: string | null; contentHtml: string; isPublished?: boolean; category?: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL' },
+    @Body()
+    body: {
+      title: string;
+      summary?: string | null;
+      contentHtml: string;
+      isPublished?: boolean;
+      isVisibleInNav?: boolean;
+      showInFooter?: boolean;
+      showInSitemap?: boolean;
+      navigationGroup?: string;
+      displayOrder?: number;
+      seoTitle?: string | null;
+      seoDescription?: string | null;
+      canonicalUrl?: string | null;
+      category?: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+    },
     @CurrentAdmin() admin: { id: string; email: string },
     @Req() req: Request,
   ) {
@@ -471,16 +726,28 @@ export class JournalsController {
     if (!journal) throw new NotFoundException('Journal not found');
     const overrideSlug = `${journal.slug}__${pageSlug}`;
     const existing = await this.prisma.journalPage.findUnique({ where: { slug: overrideSlug } });
-    const base = await this.prisma.journalPage.findUnique({ where: { slug: pageSlug } });
+    const base = await this.prisma.journalPage.findFirst({ where: { journalId: null, slug: pageSlug } });
+    const sanitizedHtml = sanitizeCmsHtml(body.contentHtml || '');
+    const isPublished = body.isPublished ?? true;
 
     const saved = existing
       ? await this.prisma.journalPage.update({
           where: { id: existing.id },
           data: {
             title: body.title,
+            category: body.category ?? existing.category,
             summary: body.summary ?? null,
-            contentHtml: body.contentHtml,
-            isPublished: body.isPublished ?? true,
+            contentHtml: sanitizedHtml,
+            isPublished,
+            isVisibleInNav: body.isVisibleInNav ?? existing.isVisibleInNav,
+            showInFooter: body.showInFooter ?? existing.showInFooter,
+            showInSitemap: body.showInSitemap ?? existing.showInSitemap,
+            navigationGroup: body.navigationGroup ?? existing.navigationGroup,
+            displayOrder: Number.isFinite(body.displayOrder) ? Number(body.displayOrder) : existing.displayOrder,
+            seoTitle: body.seoTitle !== undefined ? body.seoTitle?.trim() || null : existing.seoTitle,
+            seoDescription: body.seoDescription !== undefined ? body.seoDescription?.trim() || null : existing.seoDescription,
+            canonicalUrl: body.canonicalUrl !== undefined ? body.canonicalUrl?.trim() || null : existing.canonicalUrl,
+            publishedAt: isPublished ? existing.publishedAt ?? new Date() : existing.publishedAt,
           },
         })
       : await this.prisma.journalPage.create({
@@ -490,9 +757,18 @@ export class JournalsController {
             title: body.title,
             category: body.category ?? base?.category ?? 'POLICY',
             summary: body.summary ?? null,
-            contentHtml: body.contentHtml,
-            displayOrder: base?.displayOrder ?? 100,
-            isPublished: body.isPublished ?? true,
+            contentHtml: sanitizedHtml,
+            displayOrder: Number.isFinite(body.displayOrder) ? Number(body.displayOrder) : base?.displayOrder ?? 100,
+            isPublished,
+            isVisibleInNav: body.isVisibleInNav ?? base?.isVisibleInNav ?? true,
+            showInFooter: body.showInFooter ?? base?.showInFooter ?? false,
+            showInSitemap: body.showInSitemap ?? base?.showInSitemap ?? true,
+            navigationGroup: body.navigationGroup ?? base?.navigationGroup ?? 'policies',
+            seoTitle: body.seoTitle?.trim() || null,
+            seoDescription: body.seoDescription?.trim() || null,
+            canonicalUrl: body.canonicalUrl?.trim() || null,
+            isCustom: !base,
+            publishedAt: isPublished ? new Date() : null,
           },
         });
 
@@ -507,10 +783,63 @@ export class JournalsController {
     });
 
     await this.revalidation.revalidatePaths(
-      [`/journals/${journal.slug}`, `/journals/${journal.slug}/policies/${pageSlug}`, `/journals/${journal.slug}/author-guidelines`],
+      [
+        `/journals/${journal.slug}`,
+        `/journals/${journal.slug}/${pageSlug}`,
+        `/journals/${journal.slug}/policies`,
+        `/journals/${journal.slug}/policies/${pageSlug}`,
+        `/journals/${journal.slug}/author-guidelines`,
+        '/sitemap.xml',
+      ],
       ['pages', 'journals'],
       'journal.page.updated',
     );
     return saved;
+  }
+
+  @Delete(':id/pages/:pageSlug')
+  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
+  async removeJournalPage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('pageSlug') pageSlug: string,
+    @CurrentAdmin() admin: { id: string; email: string },
+    @Req() req: Request,
+  ) {
+    const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
+    if (!journal) throw new NotFoundException('Journal not found');
+
+    const fullSlug = `${journal.slug}__${pageSlug}`;
+    const existing = await this.prisma.journalPage.findFirst({
+      where: { journalId: id, slug: fullSlug },
+    });
+    if (!existing) {
+      throw new NotFoundException('No journal-specific override or custom page found to remove.');
+    }
+
+    await this.prisma.journalPage.delete({ where: { id: existing.id } });
+
+    await this.audit.log({
+      actorId: admin.id,
+      actorEmail: admin.email,
+      action: existing.isCustom ? 'journal.page.deleted' : 'journal.page.override_removed',
+      resourceType: 'JournalPage',
+      resourceId: existing.id,
+      ipAddress: req.ip,
+      metadata: { journalSlug: journal.slug, pageSlug, wasCustom: existing.isCustom },
+    });
+
+    await this.revalidation.revalidatePaths(
+      [
+        `/journals/${journal.slug}`,
+        `/journals/${journal.slug}/${pageSlug}`,
+        `/journals/${journal.slug}/policies`,
+        `/journals/${journal.slug}/policies/${pageSlug}`,
+        '/sitemap.xml',
+      ],
+      ['pages', 'journals'],
+      'journal.page.deleted',
+    );
+
+    return { ok: true, restoredTemplate: !existing.isCustom };
   }
 }
