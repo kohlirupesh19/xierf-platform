@@ -125,10 +125,12 @@ export async function JournalSubNav({
         })),
     );
 
+    const pagesByHeading = navRes.pagesByHeading || {};
+
     const buildTree = (parentId: string | null, depth = 0): JournalNavLink[] => {
       if (depth > 3) return [];
       const list = byParent.get(parentId) ?? [];
-      return list.map((it) => {
+      return list.flatMap((it): JournalNavLink[] => {
         const href =
           it.itemType === 'HOME'
             ? base
@@ -136,21 +138,40 @@ export async function JournalSubNav({
               ? resolvePageHref(it.pageSlug)
               : it.url || '#';
         let children = buildTree(it.id, depth + 1);
-        // Auto-populate empty "Policies" DROPDOWN items with the journal's published policy/ethics pages
+
+        // Attach Level-2 custom pages directly assigned via headingId
+        const assignedPages = (pagesByHeading[it.id] || []).map((pg) => ({
+          key: `hp-${pg.id}`,
+          label: pg.label,
+          href: `${base}/${pg.baseSlug}`,
+        }));
+        if (assignedPages.length > 0) {
+          children = dedupeLinks([...children, ...assignedPages]);
+        }
+
+        // Auto-populate empty "Policies" DROPDOWN heading with published policy/ethics pages if none explicitly assigned yet
         if (
           children.length === 0 &&
-          (it.itemType === 'DROPDOWN' || it.label.toLowerCase() === 'policies') &&
+          it.itemType === 'DROPDOWN' &&
           (it.label.toLowerCase().includes('polic') || (it.url || '').endsWith('/policies'))
         ) {
           children = autoPolicyChildren;
         }
-        return {
-          key: it.id,
-          label: it.label,
-          href,
-          openInNewTab: it.openInNewTab,
-          children: children.length > 0 ? children : undefined,
-        };
+
+        // Pure DROPDOWN headings with 0 visible published child items stay hidden (no empty dropdowns!)
+        if (depth === 0 && it.itemType === 'DROPDOWN' && !it.url && children.length === 0) {
+          return [];
+        }
+
+        return [
+          {
+            key: it.id,
+            label: it.label,
+            href: it.itemType === 'DROPDOWN' && !it.url ? '#' : href,
+            openInNewTab: it.openInNewTab,
+            children: children.length > 0 ? children : undefined,
+          },
+        ];
       });
     };
 

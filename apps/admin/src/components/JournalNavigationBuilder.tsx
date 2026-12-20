@@ -28,6 +28,7 @@ export interface NavItemRecord {
   displayOrder: number;
   isVisible: boolean;
   openInNewTab: boolean;
+  assignedPageCount?: number;
 }
 
 interface FooterCustomLink {
@@ -64,6 +65,7 @@ export function JournalNavigationBuilder({
   const [editing, setEditing] = useState<NavItemRecord | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<NavItemRecord | null>(null);
+  const [reassignHeadingId, setReassignHeadingId] = useState('');
 
   const [form, setForm] = useState({
     label: '',
@@ -270,14 +272,24 @@ export function JournalNavigationBuilder({
     }
   }
 
-  async function handleDeleteConfirmed() {
+  async function handleDeleteConfirmed(unassignToDraft = false) {
     if (!confirmDelete) return;
     const target = confirmDelete;
-    setConfirmDelete(null);
     setError(null);
     try {
-      await apiRequest(`/admin/journals/${journalId}/navigation/${target.id}`, { method: 'DELETE' });
-      setSuccess(`Removed "${target.label}" from navigation (underlying page and data preserved).`);
+      await apiRequest(`/admin/journals/${journalId}/navigation/${target.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify(
+          (target.assignedPageCount ?? 0) > 0
+            ? unassignToDraft
+              ? { unassignToDraft: true }
+              : { reassignToHeadingId: reassignHeadingId || undefined }
+            : {},
+        ),
+      });
+      setConfirmDelete(null);
+      setReassignHeadingId('');
+      setSuccess(`Removed "${target.label}" from navigation.`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to delete item');
@@ -389,6 +401,11 @@ export function JournalNavigationBuilder({
                     {!item.isVisible && (
                       <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
                         Hidden
+                      </span>
+                    )}
+                    {(item.assignedPageCount ?? 0) > 0 && (
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-800">
+                        {item.assignedPageCount} page(s)
                       </span>
                     )}
                   </div>
@@ -685,15 +702,63 @@ export function JournalNavigationBuilder({
         </div>
       )}
 
-      <ConfirmDialog
-        open={Boolean(confirmDelete)}
-        title="Remove Navigation Item"
-        message={`Remove "${confirmDelete?.label}" (and any nested sub-items) from ${journalAcronym}'s navigation? Underlying pages and editorial records will NOT be deleted.`}
-        confirmLabel="Remove"
-        destructive
-        onCancel={() => setConfirmDelete(null)}
-        onConfirm={() => void handleDeleteConfirmed()}
-      />
+      {confirmDelete && (confirmDelete.assignedPageCount ?? 0) > 0 ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-lg border border-border-hairline bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-navy-950">Heading Contains {confirmDelete.assignedPageCount} Custom Page(s)</h3>
+            <p className="text-xs text-ink-muted">
+              Deleting <strong>&ldquo;{confirmDelete.label}&rdquo;</strong> will NOT silently delete its assigned pages. Choose what to do with them:
+            </p>
+            <div>
+              <label className="block text-xs font-semibold">Move pages to another heading:</label>
+              <select
+                value={reassignHeadingId}
+                onChange={(e) => setReassignHeadingId(e.target.value)}
+                className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="">Select destination heading…</option>
+                {items
+                  .filter((it) => !it.parentId && it.id !== confirmDelete.id)
+                  .map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.label}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setConfirmDelete(null)} className="rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDeleteConfirmed(true)}
+                className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Unassign to Draft &amp; Delete
+              </button>
+              <button
+                type="button"
+                disabled={!reassignHeadingId}
+                onClick={() => void handleDeleteConfirmed(false)}
+                className="rounded bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+              >
+                Move &amp; Delete Heading
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <ConfirmDialog
+          open={Boolean(confirmDelete)}
+          title="Remove Navigation Item"
+          message={`Remove "${confirmDelete?.label}" (and any nested sub-items) from ${journalAcronym}'s navigation? Underlying pages and editorial records will NOT be deleted.`}
+          confirmLabel="Remove"
+          destructive
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => void handleDeleteConfirmed(false)}
+        />
+      )}
     </div>
   );
 }

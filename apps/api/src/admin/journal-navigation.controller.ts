@@ -83,12 +83,23 @@ export class JournalNavigationController {
   @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async getNavigation(@Param('journalId', ParseUUIDPipe) journalId: string) {
     const journal = await this.ensureJournal(journalId);
-    const items = await this.prisma.journalNavItem.findMany({
-      where: { journalId },
-      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
-    });
+    const [items, pageCounts] = await Promise.all([
+      this.prisma.journalNavItem.findMany({
+        where: { journalId },
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.journalPage.groupBy({
+        by: ['headingId'],
+        where: { journalId, headingId: { not: null } },
+        _count: { _all: true },
+      }),
+    ]);
+    const countMap = new Map(pageCounts.map((g) => [g.headingId, g._count._all]));
     return {
-      data: items,
+      data: items.map((it) => ({
+        ...it,
+        assignedPageCount: countMap.get(it.id) ?? 0,
+      })),
       footerConfig: journal.footerConfig ?? null,
     };
   }
@@ -165,79 +176,65 @@ export class JournalNavigationController {
       'submission',
     ]);
 
-    // 1. Create top-level main navbar items
-    const home = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Journal Home', itemType: 'HOME', url: base, displayOrder: 10, isVisible: true },
+    // 1. Create clean Level-1 Main Navigation Headings (pure dropdown containers, zero standalone empty pages!)
+    const hAbout = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'About', itemType: 'DROPDOWN', url: null, displayOrder: 10, isVisible: true },
     });
-    const about = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'About', itemType: 'SYSTEM_ROUTE', url: `${base}/about`, displayOrder: 20, isVisible: true },
+    const hPublication = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Publication', itemType: 'DROPDOWN', url: null, displayOrder: 20, isVisible: true },
     });
-    const aims = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Aims & Scope', itemType: 'SYSTEM_ROUTE', url: `${base}/aim-and-scope`, displayOrder: 30, isVisible: true },
+    const hEditorial = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Editorial', itemType: 'DROPDOWN', url: null, displayOrder: 30, isVisible: true },
     });
-    const board = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Editorial Board', itemType: 'SYSTEM_ROUTE', url: `${base}/editorial-board`, displayOrder: 40, isVisible: true },
+    const hAuthors = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Author Resources', itemType: 'DROPDOWN', url: null, displayOrder: 40, isVisible: true },
     });
-    const current = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Current Issue', itemType: 'SYSTEM_ROUTE', url: `${base}/current-issue`, displayOrder: 50, isVisible: true },
-    });
-    const archives = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Archives', itemType: 'SYSTEM_ROUTE', url: `${base}/archives`, displayOrder: 60, isVisible: true },
-    });
-    const articles = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Articles', itemType: 'SYSTEM_ROUTE', url: `${base}/articles`, displayOrder: 70, isVisible: true },
-    });
-    const authors = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Author Guidelines', itemType: 'SYSTEM_ROUTE', url: `${base}/author-guidelines`, displayOrder: 80, isVisible: true },
-    });
-    const policies = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Policies', itemType: 'DROPDOWN', url: `${base}/policies`, displayOrder: 90, isVisible: true },
-    });
-    const apc = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'APC', itemType: 'SYSTEM_ROUTE', url: `${base}/apc`, displayOrder: 100, isVisible: true },
-    });
-    const contact = await this.prisma.journalNavItem.create({
-      data: { journalId, label: 'Contact', itemType: 'SYSTEM_ROUTE', url: `${base}/contact`, displayOrder: 110, isVisible: true },
+    const hPolicies = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Policies', itemType: 'DROPDOWN', url: null, displayOrder: 50, isVisible: true },
     });
 
-    const created = [home, about, aims, board, current, archives, articles, authors, policies, apc, contact];
+    const created: any[] = [hAbout, hPublication, hEditorial, hAuthors, hPolicies];
 
-    // 2. Attach subpages under their proper main page dropdowns (NO separate top-level pages; Policies contains ONLY policy/ethics pages)
-    let aboutOrder = 10;
-    let authorOrder = 10;
-    let policyOrder = 10;
+    // 2. Attach existing functional system routes inside their proper headings (keeps all live DB features intact)
+    const systemLinks = [
+      { label: 'Journal Home', itemType: 'HOME', url: base, parentId: hAbout.id, displayOrder: 5 },
+      { label: 'About the Journal', itemType: 'SYSTEM_ROUTE', url: `${base}/about`, parentId: hAbout.id, displayOrder: 10 },
+      { label: 'Aims & Scope', itemType: 'SYSTEM_ROUTE', url: `${base}/aim-and-scope`, parentId: hAbout.id, displayOrder: 20 },
+      { label: 'Contact', itemType: 'SYSTEM_ROUTE', url: `${base}/contact`, parentId: hAbout.id, displayOrder: 90 },
+      { label: 'Current Issue', itemType: 'SYSTEM_ROUTE', url: `${base}/current-issue`, parentId: hPublication.id, displayOrder: 10 },
+      { label: 'Archives', itemType: 'SYSTEM_ROUTE', url: `${base}/archives`, parentId: hPublication.id, displayOrder: 20 },
+      { label: 'Articles', itemType: 'SYSTEM_ROUTE', url: `${base}/articles`, parentId: hPublication.id, displayOrder: 30 },
+      { label: 'Editorial Board', itemType: 'SYSTEM_ROUTE', url: `${base}/editorial-board`, parentId: hEditorial.id, displayOrder: 10 },
+      { label: 'Author Guidelines', itemType: 'SYSTEM_ROUTE', url: `${base}/author-guidelines`, parentId: hAuthors.id, displayOrder: 10 },
+      { label: 'APC', itemType: 'SYSTEM_ROUTE', url: `${base}/apc`, parentId: hAuthors.id, displayOrder: 20 },
+      { label: 'Submission Info', itemType: 'SYSTEM_ROUTE', url: `${base}/submission`, parentId: hAuthors.id, displayOrder: 30 },
+    ];
 
-    for (const p of mergedPages.values()) {
-      if (BUILT_IN_SKIP.has(p.slug.toLowerCase())) continue;
-
-      let parentId: string;
-      let order: number;
-      if (isPolicyPage(p)) {
-        parentId = policies.id;
-        order = policyOrder;
-        policyOrder += 10;
-      } else if ((p.category || '').toUpperCase().includes('AUTHOR') || p.slug.includes('manuscript') || p.slug.includes('workflow') || p.slug.includes('submission')) {
-        parentId = authors.id;
-        order = authorOrder;
-        authorOrder += 10;
-      } else {
-        parentId = about.id;
-        order = aboutOrder;
-        aboutOrder += 10;
-      }
-
+    for (const s of systemLinks) {
       const child = await this.prisma.journalNavItem.create({
-        data: {
-          journalId,
-          label: p.title,
-          itemType: 'PAGE',
-          pageSlug: p.slug,
-          parentId,
-          displayOrder: order,
-          isVisible: true,
-        },
+        data: { journalId, ...s, isVisible: true },
       });
       created.push(child);
+    }
+
+    // 3. Assign existing journal-specific pages directly via headingId (single source of truth — NO duplicate nav rows!)
+    const isAuthorPage = (p: { slug: string; category: string }) => {
+      const cat = (p.category || '').toUpperCase();
+      return cat.includes('AUTHOR') || p.slug.includes('manuscript') || p.slug.includes('workflow') || p.slug.includes('submission');
+    };
+
+    for (const jr of journalRows) {
+      const baseSlug = jr.slug.startsWith(prefix) ? jr.slug.slice(prefix.length) : jr.slug;
+      const targetHeadingId = isPolicyPage({ slug: baseSlug, category: jr.category })
+        ? hPolicies.id
+        : isAuthorPage({ slug: baseSlug, category: jr.category })
+          ? hAuthors.id
+          : hAbout.id;
+
+      await this.prisma.journalPage.update({
+        where: { id: jr.id },
+        data: { headingId: targetHeadingId },
+      });
     }
 
     await this.audit.log({
@@ -432,6 +429,8 @@ export class JournalNavigationController {
   async deleteItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body()
+    body: { reassignToHeadingId?: string | null; unassignToDraft?: boolean } | undefined,
     @CurrentAdmin() admin: { id: string; email: string },
     @Req() req: Request,
   ) {
@@ -440,6 +439,36 @@ export class JournalNavigationController {
       where: { id: itemId, journalId },
     });
     if (!existing) throw new NotFoundException('Navigation item not found.');
+
+    const assignedPageCount = await this.prisma.journalPage.count({
+      where: { journalId, headingId: itemId },
+    });
+
+    if (assignedPageCount > 0) {
+      if (body?.reassignToHeadingId) {
+        const target = await this.prisma.journalNavItem.findFirst({
+          where: { id: body.reassignToHeadingId, journalId, parentId: null },
+          select: { id: true },
+        });
+        if (!target || target.id === itemId) {
+          throw new BadRequestException('Invalid destination heading.');
+        }
+        await this.prisma.journalPage.updateMany({
+          where: { journalId, headingId: itemId },
+          data: { headingId: target.id },
+        });
+      } else if (body?.unassignToDraft) {
+        await this.prisma.journalPage.updateMany({
+          where: { journalId, headingId: itemId },
+          data: { headingId: null, isPublished: false },
+        });
+      } else {
+        throw new BadRequestException({
+          message: `This heading has ${assignedPageCount} assigned custom page(s). Choose whether to move them to another heading or unassign them to Draft before deleting.`,
+          assignedPageCount,
+        });
+      }
+    }
 
     await this.prisma.journalNavItem.delete({ where: { id: itemId } });
 
@@ -450,11 +479,11 @@ export class JournalNavigationController {
       resourceType: 'JournalNavItem',
       resourceId: itemId,
       ipAddress: req.ip,
-      metadata: { journalSlug: journal.slug, label: existing.label },
+      metadata: { journalSlug: journal.slug, label: existing.label, assignedPageCount },
     });
 
     await this.revalidateJournal(journal.slug, 'journal.navigation.deleted');
-    return { ok: true };
+    return { ok: true, affectedPages: assignedPageCount };
   }
 
   @Put('footer-config')

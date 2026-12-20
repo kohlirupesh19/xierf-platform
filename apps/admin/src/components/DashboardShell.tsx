@@ -37,23 +37,42 @@ interface NavItem {
   permission?: PermissionCode;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { label: 'Overview', href: '/', icon: LayoutDashboard },
-  { label: 'Journals', href: '/journals', icon: Library, permission: PERMISSIONS.JOURNALS_MANAGE },
-  { label: 'Volumes', href: '/volumes', icon: BookCopy, permission: PERMISSIONS.VOLUMES_MANAGE },
-  { label: 'Issues', href: '/issues', icon: BookOpen, permission: PERMISSIONS.ISSUES_MANAGE },
-  { label: 'Articles', href: '/articles', icon: FileText, permission: PERMISSIONS.ARTICLES_MANAGE },
-  { label: 'Editorial Board', href: '/editorial-board', icon: Users, permission: PERMISSIONS.EDITORIAL_MANAGE },
-  { label: 'Special Issues', href: '/special-issues', icon: Sparkles, permission: PERMISSIONS.SPECIAL_ISSUES_MANAGE },
-  { label: 'Calls for Papers', href: '/calls-for-papers', icon: CalendarClock, permission: PERMISSIONS.CALLS_MANAGE },
-  { label: 'Pages', href: '/pages', icon: ScrollText, permission: PERMISSIONS.PAGES_MANAGE },
-  { label: 'Announcements', href: '/announcements', icon: Megaphone, permission: PERMISSIONS.ANNOUNCEMENTS_MANAGE },
-  { label: 'Blogs', href: '/blogs', icon: Newspaper, permission: PERMISSIONS.ANNOUNCEMENTS_MANAGE },
-  { label: 'Media Library', href: '/media', icon: FolderOpen, permission: PERMISSIONS.MEDIA_MANAGE },
-  { label: 'Publisher Settings', href: '/publisher-settings', icon: Building2, permission: PERMISSIONS.PUBLISHER_MANAGE },
-  { label: 'Journal Settings', href: '/settings', icon: Settings, permission: PERMISSIONS.SETTINGS_READ },
-  { label: 'Administrators', href: '/administrators', icon: UserCog, permission: PERMISSIONS.ADMINS_MANAGE },
-  { label: 'Audit Logs', href: '/audit-logs', icon: Shield, permission: PERMISSIONS.AUDIT_READ },
+interface NavSection {
+  heading: string;
+  items: NavItem[];
+}
+
+const NAV_SECTIONS: NavSection[] = [
+  {
+    heading: 'Main Website (XIERF)',
+    items: [
+      { label: 'Overview', href: '/', icon: LayoutDashboard },
+      { label: 'Blogs', href: '/blogs', icon: Newspaper, permission: PERMISSIONS.ANNOUNCEMENTS_MANAGE },
+      { label: 'Main Site Policies', href: '/pages', icon: ScrollText, permission: PERMISSIONS.PAGES_MANAGE },
+      { label: 'Announcements', href: '/announcements', icon: Megaphone, permission: PERMISSIONS.ANNOUNCEMENTS_MANAGE },
+      { label: 'Media Library', href: '/media', icon: FolderOpen, permission: PERMISSIONS.MEDIA_MANAGE },
+      { label: 'Publisher Settings', href: '/publisher-settings', icon: Building2, permission: PERMISSIONS.PUBLISHER_MANAGE },
+    ],
+  },
+  {
+    heading: 'Journals',
+    items: [
+      { label: 'Journals & Builder', href: '/journals', icon: Library, permission: PERMISSIONS.JOURNALS_MANAGE },
+      { label: 'Volumes', href: '/volumes', icon: BookCopy, permission: PERMISSIONS.VOLUMES_MANAGE },
+      { label: 'Issues', href: '/issues', icon: BookOpen, permission: PERMISSIONS.ISSUES_MANAGE },
+      { label: 'Articles', href: '/articles', icon: FileText, permission: PERMISSIONS.ARTICLES_MANAGE },
+      { label: 'Editorial Board', href: '/editorial-board', icon: Users, permission: PERMISSIONS.EDITORIAL_MANAGE },
+      { label: 'Special Issues', href: '/special-issues', icon: Sparkles, permission: PERMISSIONS.SPECIAL_ISSUES_MANAGE },
+      { label: 'Calls for Papers', href: '/calls-for-papers', icon: CalendarClock, permission: PERMISSIONS.CALLS_MANAGE },
+    ],
+  },
+  {
+    heading: 'Administration',
+    items: [
+      { label: 'Administrators', href: '/administrators', icon: UserCog, permission: PERMISSIONS.ADMINS_MANAGE },
+      { label: 'Audit Logs', href: '/audit-logs', icon: Shield, permission: PERMISSIONS.AUDIT_READ },
+    ],
+  },
 ];
 
 export function DashboardShell({
@@ -81,9 +100,10 @@ export function DashboardShell({
 
   if (!user) return null;
 
-  const visibleItems = NAV_ITEMS.filter(
-    (item) => !item.permission || hasPermission(item.permission),
-  );
+  const visibleSections = NAV_SECTIONS.map((sec) => ({
+    ...sec,
+    items: sec.items.filter((item) => !item.permission || hasPermission(item.permission)),
+  })).filter((sec) => sec.items.length > 0);
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-navy-950 text-slate-200">
@@ -102,30 +122,39 @@ export function DashboardShell({
         </button>
       </div>
 
-      <nav aria-label="Dashboard" className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
-        {visibleItems.map((item) => {
-          const Icon = item.icon;
-          const active =
-            item.href === '/'
-              ? pathname === '/'
-              : pathname === item.href || pathname.startsWith(`${item.href}/`);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setSidebarOpen(false)}
-              aria-current={active ? 'page' : undefined}
-              className={`flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition ${
-                active
-                  ? 'bg-navy-800 text-white border-l-2 border-gold-500'
-                  : 'text-slate-300 hover:bg-navy-900 hover:text-white'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+      <nav aria-label="Dashboard" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        {visibleSections.map((section) => (
+          <div key={section.heading}>
+            <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+              {section.heading}
+            </p>
+            <div className="space-y-0.5">
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  item.href === '/'
+                    ? pathname === '/'
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setSidebarOpen(false)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition ${
+                      active
+                        ? 'bg-navy-800 text-white border-l-2 border-gold-500'
+                        : 'text-slate-300 hover:bg-navy-900 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
       <div className="border-t border-slate-800 p-3 text-xs">

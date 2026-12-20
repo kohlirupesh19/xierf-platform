@@ -516,6 +516,7 @@ export class JournalsController {
         canonicalUrl: effective.canonicalUrl,
         isOverride: Boolean(ov),
         isCustom: false,
+        headingId: effective.headingId ?? null,
         sourceType: (ov ? 'override' : 'template') as 'override' | 'custom' | 'template',
         updatedAt: effective.updatedAt,
       };
@@ -541,6 +542,7 @@ export class JournalsController {
         canonicalUrl: row.canonicalUrl,
         isOverride: true,
         isCustom: true,
+        headingId: row.headingId ?? null,
         sourceType: 'custom',
         updatedAt: row.updatedAt,
       });
@@ -566,6 +568,7 @@ export class JournalsController {
         canonicalUrl: row.canonicalUrl,
         isOverride: false,
         isCustom: true,
+        headingId: row.headingId ?? null,
         sourceType: 'custom',
         updatedAt: row.updatedAt,
       });
@@ -592,6 +595,7 @@ export class JournalsController {
       showInFooter?: boolean;
       showInSitemap?: boolean;
       navigationGroup?: string;
+      headingId?: string | null;
       displayOrder?: number;
       seoTitle?: string | null;
       seoDescription?: string | null;
@@ -619,6 +623,16 @@ export class JournalsController {
       throw new ConflictException(`A page with slug "${baseSlug}" already exists for this journal.`);
     }
 
+    if (body.headingId) {
+      const heading = await this.prisma.journalNavItem.findFirst({
+        where: { id: body.headingId, journalId: id, parentId: null },
+        select: { id: true },
+      });
+      if (!heading) {
+        throw new BadRequestException('Selected main navigation heading does not belong to this journal.');
+      }
+    }
+
     const isPublished = body.isPublished ?? false;
     const saved = await this.prisma.journalPage.create({
       data: {
@@ -637,6 +651,7 @@ export class JournalsController {
         showInFooter: body.showInFooter ?? false,
         showInSitemap: body.showInSitemap ?? true,
         navigationGroup: body.navigationGroup?.trim() || 'main',
+        headingId: body.headingId || null,
         isCustom: true,
         publishedAt: isPublished ? new Date() : null,
       },
@@ -743,6 +758,7 @@ export class JournalsController {
       showInFooter?: boolean;
       showInSitemap?: boolean;
       navigationGroup?: string;
+      headingId?: string | null;
       displayOrder?: number;
       seoTitle?: string | null;
       seoDescription?: string | null;
@@ -760,6 +776,16 @@ export class JournalsController {
     const sanitizedHtml = sanitizeCmsHtml(body.contentHtml || '');
     const isPublished = body.isPublished ?? true;
 
+    if (body.headingId) {
+      const heading = await this.prisma.journalNavItem.findFirst({
+        where: { id: body.headingId, journalId: id, parentId: null },
+        select: { id: true },
+      });
+      if (!heading) {
+        throw new BadRequestException('Selected main navigation heading does not belong to this journal.');
+      }
+    }
+
     const saved = existing
       ? await this.prisma.journalPage.update({
           where: { id: existing.id },
@@ -773,6 +799,7 @@ export class JournalsController {
             showInFooter: body.showInFooter ?? existing.showInFooter,
             showInSitemap: body.showInSitemap ?? existing.showInSitemap,
             navigationGroup: body.navigationGroup ?? existing.navigationGroup,
+            headingId: body.headingId !== undefined ? body.headingId || null : existing.headingId,
             displayOrder: Number.isFinite(body.displayOrder) ? Number(body.displayOrder) : existing.displayOrder,
             seoTitle: body.seoTitle !== undefined ? body.seoTitle?.trim() || null : existing.seoTitle,
             seoDescription: body.seoDescription !== undefined ? body.seoDescription?.trim() || null : existing.seoDescription,
@@ -794,6 +821,7 @@ export class JournalsController {
             showInFooter: body.showInFooter ?? base?.showInFooter ?? false,
             showInSitemap: body.showInSitemap ?? base?.showInSitemap ?? true,
             navigationGroup: body.navigationGroup ?? base?.navigationGroup ?? 'policies',
+            headingId: body.headingId || null,
             seoTitle: body.seoTitle?.trim() || null,
             seoDescription: body.seoDescription?.trim() || null,
             canonicalUrl: body.canonicalUrl?.trim() || null,

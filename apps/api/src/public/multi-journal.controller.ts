@@ -353,13 +353,31 @@ export class MultiJournalPublicController {
     });
     if (!j) throw new NotFoundException('Journal not found');
 
-    const rows = await this.prisma.journalNavItem.findMany({
-      where: { journalId: j.id, isVisible: true },
-      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
-    });
+    const [rows, assignedPages] = await Promise.all([
+      this.prisma.journalNavItem.findMany({
+        where: { journalId: j.id, isVisible: true },
+        orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.journalPage.findMany({
+        where: { journalId: j.id, isPublished: true, isVisibleInNav: true, headingId: { not: null } },
+        orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
+        select: { id: true, slug: true, title: true, headingId: true, displayOrder: true, isCustom: true },
+      }),
+    ]);
+
+    const prefix = `${j.slug}__`;
+    const pagesByHeading = new Map<string, Array<{ id: string; label: string; baseSlug: string; displayOrder: number; isCustom: boolean }>>();
+    for (const pg of assignedPages) {
+      if (!pg.headingId) continue;
+      const baseSlug = pg.slug.startsWith(prefix) ? pg.slug.slice(prefix.length) : pg.slug;
+      const list = pagesByHeading.get(pg.headingId) ?? [];
+      list.push({ id: pg.id, label: pg.title, baseSlug, displayOrder: pg.displayOrder, isCustom: pg.isCustom });
+      pagesByHeading.set(pg.headingId, list);
+    }
 
     return {
       items: rows,
+      pagesByHeading: Object.fromEntries(pagesByHeading.entries()),
       footerConfig: j.footerConfig ?? null,
     };
   }

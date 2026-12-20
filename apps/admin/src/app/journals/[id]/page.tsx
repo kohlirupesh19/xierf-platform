@@ -23,6 +23,7 @@ export default function EditJournalPage() {
   const [tab, setTab] = useState<'profile' | 'pages' | 'builder' | 'content'>('profile');
   const [form, setForm] = useState<Record<string, any>>({});
   const [pages, setPages] = useState<JournalPageItem[]>([]);
+  const [headings, setHeadings] = useState<Array<{ id: string; label: string }>>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>('');
   const [pageDraft, setPageDraft] = useState<{ title: string; summary: string; contentHtml: string; isPublished: boolean }>({ title: '', summary: '', contentHtml: '', isPublished: true });
   const [volumes, setVolumes] = useState<any[]>([]);
@@ -37,14 +38,16 @@ export default function EditJournalPage() {
   async function load() {
     setLoading(true);
     try {
-      const [data, pageRes, volRes, issRes] = await Promise.all([
+      const [data, pageRes, navRes, volRes, issRes] = await Promise.all([
         apiRequest<Record<string, any>>(`/admin/journals/${id}`),
         apiRequest<{ data: JournalPageItem[] }>(`/admin/journals/${id}/pages`),
+        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null }> }>(`/admin/journals/${id}/navigation`),
         apiRequest<{ data: any[] }>(`/admin/volumes?journalId=${id}`),
         apiRequest<{ data: any[] }>(`/admin/issues?journalId=${id}`),
       ]);
       setForm(data);
       setPages(pageRes.data);
+      setHeadings((navRes.data || []).filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label })));
       setVolumes(volRes.data);
       setIssues(issRes.data);
       if (pageRes.data.length > 0 && !selectedSlug) {
@@ -269,9 +272,9 @@ export default function EditJournalPage() {
       {/* Journal Hub Tabs */}
       <div className="mb-6 flex gap-1 border-b border-border-hairline">
         {[
-          { id: 'profile', label: 'Profile, Cover & Settings' },
-          { id: 'builder', label: 'Website Builder (Navbar & Footer)' },
-          { id: 'pages', label: `Journal Pages & Policies (${pages.length})` },
+          { id: 'profile', label: 'Profile & Settings' },
+          { id: 'builder', label: `Navigation Headings (${headings.length})` },
+          { id: 'pages', label: `Custom Pages (${pages.length})` },
           { id: 'content', label: `Volumes & Issues (${volumes.length} vol · ${issues.length} iss)` },
         ].map((t) => (
           <button
@@ -377,6 +380,7 @@ export default function EditJournalPage() {
           journalSlug={form.slug || ''}
           journalAcronym={form.acronym || 'Journal'}
           pages={pages}
+          headings={headings}
           onReload={load}
         />
       )}

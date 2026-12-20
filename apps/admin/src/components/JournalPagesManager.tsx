@@ -35,8 +35,14 @@ export interface JournalPageRecord {
   canonicalUrl: string | null;
   isOverride: boolean;
   isCustom: boolean;
+  headingId?: string | null;
   sourceType: 'override' | 'custom' | 'template';
   updatedAt?: string;
+}
+
+export interface HeadingOption {
+  id: string;
+  label: string;
 }
 
 type FilterMode = 'all' | 'published' | 'draft' | 'hidden' | 'override' | 'custom';
@@ -78,12 +84,14 @@ export function JournalPagesManager({
   journalSlug,
   journalAcronym,
   pages,
+  headings = [],
   onReload,
 }: {
   journalId: string;
   journalSlug: string;
   journalAcronym: string;
   pages: JournalPageRecord[];
+  headings?: HeadingOption[];
   onReload: () => Promise<void>;
 }) {
   const [selectedSlug, setSelectedSlug] = useState<string>(pages[0]?.baseSlug || '');
@@ -158,6 +166,7 @@ export function JournalPagesManager({
     showInFooter: boolean;
     showInSitemap: boolean;
     navigationGroup: string;
+    headingId: string;
     displayOrder: number;
     seoTitle: string;
     seoDescription: string;
@@ -172,6 +181,7 @@ export function JournalPagesManager({
     showInFooter: selectedPage?.showInFooter ?? false,
     showInSitemap: selectedPage?.showInSitemap ?? true,
     navigationGroup: selectedPage?.navigationGroup || 'policies',
+    headingId: selectedPage?.headingId || '',
     displayOrder: selectedPage?.displayOrder ?? 0,
     seoTitle: selectedPage?.seoTitle || '',
     seoDescription: selectedPage?.seoDescription || '',
@@ -185,6 +195,7 @@ export function JournalPagesManager({
     contentHtml: '<p></p>',
     category: 'General',
     navigationGroup: 'main',
+    headingId: headings[0]?.id || '',
     isPublished: true,
     isVisibleInNav: true,
     showInFooter: false,
@@ -203,6 +214,7 @@ export function JournalPagesManager({
       showInFooter: p.showInFooter ?? false,
       showInSitemap: p.showInSitemap ?? true,
       navigationGroup: p.navigationGroup || (p.isCustom ? 'main' : 'policies'),
+      headingId: p.headingId || '',
       displayOrder: p.displayOrder ?? 0,
       seoTitle: p.seoTitle || '',
       seoDescription: p.seoDescription || '',
@@ -262,6 +274,7 @@ export function JournalPagesManager({
           showInFooter: draft.showInFooter,
           showInSitemap: draft.showInSitemap,
           navigationGroup: draft.navigationGroup,
+          headingId: draft.headingId || null,
           displayOrder: Number(draft.displayOrder) || 0,
           seoTitle: draft.seoTitle.trim() || null,
           seoDescription: draft.seoDescription.trim() || null,
@@ -293,6 +306,7 @@ export function JournalPagesManager({
           contentHtml: newPage.contentHtml,
           category: newPage.category,
           navigationGroup: newPage.navigationGroup,
+          headingId: newPage.headingId || null,
           isPublished: newPage.isPublished,
           isVisibleInNav: newPage.isVisibleInNav,
           showInFooter: newPage.showInFooter,
@@ -308,6 +322,7 @@ export function JournalPagesManager({
         contentHtml: '<p></p>',
         category: 'General',
         navigationGroup: 'main',
+        headingId: headings[0]?.id || '',
         isPublished: true,
         isVisibleInNav: true,
         showInFooter: false,
@@ -654,18 +669,33 @@ export function JournalPagesManager({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold">Navbar Placement / Parent Dropdown</label>
-                <select
-                  value={draft.navigationGroup}
-                  onChange={(e) => updateDraft('navigationGroup', e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
-                >
-                  {placementOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-xs font-semibold">Assign Under Main Navigation Heading</label>
+                {headings.length > 0 ? (
+                  <select
+                    value={draft.headingId}
+                    onChange={(e) => updateDraft('headingId', e.target.value)}
+                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
+                  >
+                    <option value="">(Unassigned — draft/fallback placement)</option>
+                    {headings.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.label} ▾
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={draft.navigationGroup}
+                    onChange={(e) => updateDraft('navigationGroup', e.target.value)}
+                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
+                  >
+                    {placementOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 
@@ -794,14 +824,33 @@ export function JournalPagesManager({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold">Navbar Placement / Parent Dropdown</label>
-                <select value={newPage.navigationGroup} onChange={(e) => setNewPage((prev) => ({ ...prev, navigationGroup: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs">
-                  {placementOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-xs font-semibold">Assign Under Main Navigation Heading</label>
+                {headings.length > 0 ? (
+                  <select
+                    value={newPage.headingId}
+                    onChange={(e) => setNewPage((prev) => ({ ...prev, headingId: e.target.value }))}
+                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
+                  >
+                    <option value="">Select Heading…</option>
+                    {headings.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.label} ▾
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={newPage.navigationGroup}
+                    onChange={(e) => setNewPage((prev) => ({ ...prev, navigationGroup: e.target.value }))}
+                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    {placementOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold">Summary</label>

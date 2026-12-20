@@ -805,13 +805,16 @@ model JournalPage {
   showInSitemap   Boolean      @default(true) @map("show_in_sitemap")
   navigationGroup String       @default("policies") @map("navigation_group")
   isCustom        Boolean      @default(false) @map("is_custom")
+  headingId       String?      @map("heading_id") @db.Uuid
   publishedAt     DateTime?    @map("published_at")
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")
 
-  journal Journal? @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  journal Journal?        @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  heading JournalNavItem? @relation("HeadingPages", fields: [headingId], references: [id], onDelete: SetNull)
 
   @@index([journalId])
+  @@index([headingId])
   @@index([category, isPublished])
   @@index([journalId, isPublished, displayOrder])
   @@map("journal_pages")
@@ -834,6 +837,7 @@ model JournalNavItem {
   journal  Journal          @relation(fields: [journalId], references: [id], onDelete: Cascade)
   parent   JournalNavItem?  @relation("JournalNavTree", fields: [parentId], references: [id], onDelete: Cascade)
   children JournalNavItem[] @relation("JournalNavTree")
+  pages    JournalPage[]    @relation("HeadingPages")
 
   @@index([journalId, parentId, displayOrder])
   @@map("journal_nav_items")

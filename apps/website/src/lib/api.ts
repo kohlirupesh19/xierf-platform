@@ -423,15 +423,29 @@ export interface PublicJournalFooterConfig {
   customLinks?: Array<{ label: string; url: string; openInNewTab?: boolean }>;
 }
 
+export interface PublicJournalNavAssignedPage {
+  id: string;
+  label: string;
+  baseSlug: string;
+  displayOrder: number;
+  isCustom: boolean;
+}
+
 export async function getJournalNavigation(slug: string): Promise<{
   items: PublicJournalNavItem[];
+  pagesByHeading: Record<string, PublicJournalNavAssignedPage[]>;
   footerConfig: PublicJournalFooterConfig | null;
 }> {
   const res = await apiGet<{
     items: PublicJournalNavItem[];
+    pagesByHeading?: Record<string, PublicJournalNavAssignedPage[]>;
     footerConfig: PublicJournalFooterConfig | null;
   }>(`/journals/${encodeURIComponent(slug)}/navigation`, ['journals', 'pages']);
-  return res ?? { items: [], footerConfig: null };
+  return {
+    items: res?.items ?? [],
+    pagesByHeading: res?.pagesByHeading ?? {},
+    footerConfig: res?.footerConfig ?? null,
+  };
 }
 
 export async function listJournalPages(slug: string): Promise<PublicJournalPageItem[]> {
