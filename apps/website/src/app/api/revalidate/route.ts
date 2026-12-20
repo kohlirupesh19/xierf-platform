@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
     // Refresh RootLayout (dynamic navigation, settings, header, footer) + all shared tags
     revalidatePath('/', 'layout');
     revalidatePath('/news');
+    revalidatePath('/blogs');
     revalidatePath('/journals');
     revalidatePath('/journals/compare');
     revalidatePath('/calls-for-papers');
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
     revalidateTag('pages');
     revalidateTag('editorial');
     revalidateTag('announcements');
+    revalidateTag('blogs');
 
     return NextResponse.json({ revalidated: true, paths, tags });
   } catch {

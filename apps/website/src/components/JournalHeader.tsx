@@ -17,9 +17,15 @@ interface NavDropdownGroup {
 }
 
 function buildDropdownGroups(pages: PublicPageNavItem[]): NavDropdownGroup[] {
+  const EXCLUDED_GLOBAL_POLICY_SLUGS = new Set([
+    'about-the-journal',
+    'journal-information',
+    'editorial-board',
+  ]);
+
   const byCat = (cat: PublicPageNavItem['category']) =>
     pages
-      .filter((p) => p.category === cat)
+      .filter((p) => p.category === cat && !EXCLUDED_GLOBAL_POLICY_SLUGS.has(p.slug))
       .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
       .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
 
@@ -49,8 +55,8 @@ function buildDropdownGroups(pages: PublicPageNavItem[]): NavDropdownGroup[] {
 
   const aboutItems = [
     { label: 'About XIERF', href: '/about' },
-    { label: 'Advisory & Editorial Board', href: '/editorial-team' },
     { label: 'Research Disciplines', href: '/aim-and-scope' },
+    { label: 'Blogs', href: '/blogs' },
     { label: 'Contact Us', href: '/contact' },
   ];
 
@@ -156,8 +162,6 @@ export function JournalHeader({
             <span className="text-[#525252]" aria-hidden="true">|</span>
             <span className="hidden md:inline">Excellence, Innovation, Education, Research and Future</span>
             <span className="md:hidden">Academic Publishing</span>
-            <span className="hidden text-[#525252] sm:inline" aria-hidden="true">|</span>
-            <span className="hidden sm:inline">Published by <strong className="font-semibold text-[#FFFFFF]">Xilvora Ink Pvt Ltd</strong></span>
           </div>
           <div className="flex items-center gap-4">
             <Link href="/journals/compare" className="hidden text-[#D4D4D4] transition-colors hover:text-[#D8FD34] sm:inline">
@@ -318,6 +322,20 @@ export function JournalHeader({
               </Link>
             </li>
 
+            <li>
+              <Link
+                href="/blogs"
+                aria-current={isNavItemActive('/blogs') ? 'page' : undefined}
+                className={`inline-flex items-center rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
+                  isNavItemActive('/blogs')
+                    ? 'bg-[#050505] font-bold text-[#D8FD34]'
+                    : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
+                }`}
+              >
+                Blogs
+              </Link>
+            </li>
+
             {dropdownGroups.slice(1).map((group) => {
               const isOpen = openMenu === group.id;
               const isGroupActive = group.items.some((i) => isNavItemActive(i.href));
@@ -448,6 +466,7 @@ export function JournalHeader({
               );
             })}
             <Link href="/news" className="block py-3 font-sans text-sm font-semibold text-[#050505]">News &amp; Events</Link>
+            <Link href="/blogs" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Blogs</Link>
             <Link href="/contact" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Contact</Link>
             <div className="py-4">
               <Link href="/journals" className="atomato-btn-primary w-full">

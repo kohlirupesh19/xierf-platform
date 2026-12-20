@@ -90,9 +90,9 @@ export function JournalFooter({
                 About XIERF
               </h2>
               <ul className="space-y-2 font-body text-[14px] text-[#525252]">
-                <li><Link href="/about" className="hover:text-[#050505] hover:underline">About Us</Link></li>
+                <li><Link href="/about" className="hover:text-[#050505] hover:underline">About XIERF</Link></li>
                 <li><Link href="/news" className="hover:text-[#050505] hover:underline">News &amp; Events</Link></li>
-                <li><Link href="/editorial-team" className="hover:text-[#050505] hover:underline">Advisory Board</Link></li>
+                <li><Link href="/blogs" className="hover:text-[#050505] hover:underline">Blogs</Link></li>
                 <li><Link href="/aim-and-scope" className="hover:text-[#050505] hover:underline">Research Disciplines</Link></li>
                 <li><Link href="/contact" className="hover:text-[#050505] hover:underline">Contact Us</Link></li>
               </ul>

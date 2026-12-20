@@ -11,18 +11,23 @@ import {
 } from '@ijfma/shared-types';
 import { Breadcrumbs, type BreadcrumbItem } from './Breadcrumbs';
 
+const EXCLUDED_GLOBAL_POLICY_SLUGS = new Set([
+  'about-the-journal',
+  'journal-information',
+  'editorial-board',
+]);
+
 export function PolicyLayout({
   title,
   subtitle,
   breadcrumbs,
-  settings,
   pages,
   children,
 }: {
   title: string;
   subtitle?: string | null;
   breadcrumbs: BreadcrumbItem[];
-  settings: JournalSettingsPublic;
+  settings?: JournalSettingsPublic;
   pages: PublicPageNavItem[];
   children: React.ReactNode;
 }) {
@@ -31,22 +36,23 @@ export function PolicyLayout({
 
   const byCat = (cat: PublicPageNavItem['category']) =>
     pages
-      .filter((p) => p.category === cat)
+      .filter((p) => p.category === cat && !EXCLUDED_GLOBAL_POLICY_SLUGS.has(p.slug))
       .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
       .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
 
   const groups: Array<{ heading: string; links: Array<{ label: string; href: string }> }> = [
     {
-      heading: 'About',
+      heading: 'About XIERF',
       links: [
-        ...(byCat('ABOUT').length > 0 ? byCat('ABOUT') : [{ label: 'About the Journal', href: '/about' }]),
-        { label: 'Aim and Scope', href: '/aim-and-scope' },
-        { label: 'Editorial Board', href: '/editorial-team' },
-        { label: 'Journal Information', href: '/journal-information' },
+        { label: 'About XIERF', href: '/about' },
+        { label: 'Research Disciplines', href: '/aim-and-scope' },
+        { label: 'Blogs', href: '/blogs' },
+        { label: 'News & Events', href: '/news' },
+        { label: 'Contact Us', href: '/contact' },
       ],
     },
     {
-      heading: 'Policies & Ethics',
+      heading: 'Common Policies & Ethics',
       links: [...byCat('ETHICS'), ...byCat('POLICY')],
     },
     {
@@ -60,12 +66,12 @@ export function PolicyLayout({
   ];
 
   const renderSidebarLinks = () => (
-    <nav aria-label="Editorial Documentation Navigation" className="space-y-7">
+    <nav aria-label="XIERF Documentation Navigation" className="space-y-7">
       {groups.map(
         (group) =>
           group.links.length > 0 && (
             <div key={group.heading}>
-              <h2 className="mb-2.5 px-3 font-sans text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
+              <h2 className="mb-2.5 px-3 font-sans text-[11px] font-bold uppercase tracking-[0.06em] text-[#525252]">
                 {group.heading}
               </h2>
               <ul className="space-y-0.5">
@@ -79,8 +85,8 @@ export function PolicyLayout({
                         onClick={() => setMobileNavOpen(false)}
                         className={`block rounded-r border-l-2 px-3 py-1.5 font-sans text-sm transition-colors ${
                           active
-                            ? 'border-gold-500 bg-surface font-semibold text-navy-900'
-                            : 'border-transparent text-ink-muted hover:bg-surface hover:text-navy-900'
+                            ? 'border-[#050505] bg-[#D8FD34]/35 font-semibold text-[#050505]'
+                            : 'border-transparent text-[#525252] hover:bg-[#F7F7F7] hover:text-[#050505]'
                         }`}
                       >
                         {link.label}
@@ -98,27 +104,22 @@ export function PolicyLayout({
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
       {/* Breadcrumb & Compact Document Header */}
-      <div className="mb-8 border-b border-border-hairline pb-6">
+      <div className="mb-8 border-b border-[#E5E5E5] pb-6">
         <Breadcrumbs items={breadcrumbs} />
         <div className="mt-3 flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
-            <h1 className="font-serif text-3xl font-semibold leading-tight tracking-[-0.015em] text-navy-950 sm:text-[2rem]">
+            <h1 className="font-display text-3xl font-medium leading-tight tracking-[-0.015em] text-[#050505] sm:text-[2.25rem]">
               {title}
             </h1>
             {subtitle && (
-              <p className="mt-2 max-w-3xl font-body text-base leading-relaxed text-ink-muted sm:text-lg">
+              <p className="mt-2 max-w-3xl font-body text-base leading-relaxed text-[#525252] sm:text-lg">
                 {subtitle}
               </p>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 font-sans text-[11px] font-semibold uppercase tracking-[0.05em]">
-            {settings.issnOnline && (
-              <span className="rounded border border-border-hairline bg-surface px-3 py-1 text-navy-900">
-                ISSN {settings.issnOnline} (Online)
-              </span>
-            )}
-            <span className="rounded border border-gold-500/70 bg-white px-3 py-1 text-navy-800">
-              Open Access
+          <div className="flex shrink-0 flex-wrap items-center gap-2 font-sans text-[11px] font-bold uppercase tracking-[0.05em]">
+            <span className="rounded-full bg-[#050505] px-3.5 py-1 text-[#D8FD34]">
+              XIERF Publisher
             </span>
           </div>
         </div>
@@ -130,22 +131,22 @@ export function PolicyLayout({
           type="button"
           onClick={() => setMobileNavOpen((v) => !v)}
           aria-expanded={mobileNavOpen}
-          className="flex w-full items-center justify-between rounded border border-border-hairline bg-white px-4 py-3 font-sans text-sm font-semibold text-navy-900"
+          className="flex w-full items-center justify-between rounded-[12px] border border-[#E5E5E5] bg-white px-4 py-3 font-sans text-sm font-semibold text-[#050505]"
         >
-          <span>Journal Documentation &amp; Policies</span>
+          <span>XIERF Navigation &amp; Policies</span>
           <ChevronDown
             className={`h-4 w-4 transition-transform ${mobileNavOpen ? 'rotate-180' : ''}`}
             aria-hidden="true"
           />
         </button>
         {mobileNavOpen && (
-          <div className="mt-2 rounded border border-border-hairline bg-white p-4">
+          <div className="mt-2 rounded-[12px] border border-[#E5E5E5] bg-white p-4">
             {renderSidebarLinks()}
           </div>
         )}
       </div>
 
-      {/* Two-Column Editorial Documentation Layout */}
+      {/* Two-Column Documentation Layout */}
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-12">
         <aside className="hidden w-[260px] shrink-0 lg:sticky lg:top-24 lg:block">
           {renderSidebarLinks()}

@@ -406,3 +406,32 @@ export async function listSpecialIssues(journalSlug?: string): Promise<PublicSpe
   const res = await apiGet<{ data: PublicSpecialIssue[] }>(`/special-issues${qs}`, ['special-issues']);
   return res?.data ?? [];
 }
+
+// =========================================================
+// XIERF BLOGS PUBLIC API HELPERS
+// =========================================================
+
+export interface PublicBlogSummary {
+  id: string;
+  slug: string;
+  title: string;
+  excerpt: string | null;
+  authorName: string | null;
+  category: string | null;
+  coverImageUrl: string | null;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export interface PublicBlogDetail extends PublicBlogSummary {
+  contentHtml: string;
+}
+
+export async function listPublishedBlogs(limit = 24): Promise<PublicBlogSummary[]> {
+  const res = await apiGet<{ data: PublicBlogSummary[] }>(`/blogs?limit=${limit}`, ['blogs']);
+  return res?.data ?? [];
+}
+
+export async function getBlogBySlug(slug: string): Promise<PublicBlogDetail | null> {
+  return apiGet<PublicBlogDetail>(`/blogs/${encodeURIComponent(slug)}`, ['blogs']);
+}

@@ -4,6 +4,7 @@ import { PreviewTokenService } from '../common/preview-token.service';
 import { AdminsController } from './admins.controller';
 import { ArticlesController } from './articles.controller';
 import { AuditController } from './audit.controller';
+import { BlogsAdminController } from './blogs.controller';
 import {
   AnnouncementsController,
   EditorialBoardController,
@@ -37,6 +38,7 @@ import { VolumesController } from './volumes.controller';
     EditorialBoardController,
     PagesController,
     AnnouncementsController,
+    BlogsAdminController,
     SettingsController,
     MediaController,
     AuditController,

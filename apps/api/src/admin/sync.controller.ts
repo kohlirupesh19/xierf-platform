@@ -57,6 +57,7 @@ export class SyncController {
         '/journals/compare',
         '/calls-for-papers',
         '/news',
+        '/blogs',
         '/about',
         '/aim-and-scope',
         '/journal-information',
@@ -71,7 +72,7 @@ export class SyncController {
         '/apc',
         '/contact',
       ],
-      ['publisher', 'journals', 'calls', 'special-issues', 'journal-settings', 'issues', 'articles', 'editorial', 'pages', 'announcements'],
+      ['publisher', 'journals', 'calls', 'special-issues', 'journal-settings', 'issues', 'articles', 'editorial', 'pages', 'announcements', 'blogs'],
       'sync.manual_full',
     );
     await this.audit.log({
