@@ -15,6 +15,7 @@ import { DashboardController } from './dashboard.controller';
 import { IssuesController } from './issues.controller';
 import { JournalNavigationController } from './journal-navigation.controller';
 import { JournalsController } from './journals.controller';
+import { MainWebsiteAdminController } from './main-website.controller';
 import { MediaController } from './media.controller';
 import {
   CallsForPapersAdminController,
@@ -31,6 +32,7 @@ import { VolumesController } from './volumes.controller';
     PublisherAdminController,
     JournalsController,
     JournalNavigationController,
+    MainWebsiteAdminController,
     SpecialIssuesAdminController,
     CallsForPapersAdminController,
     AdminsController,

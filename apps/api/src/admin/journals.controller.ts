@@ -482,11 +482,11 @@ export class JournalsController {
 
     const [globalPages, journalRows] = await Promise.all([
       this.prisma.journalPage.findMany({
-        where: { journalId: null },
+        where: { journalId: null, scope: 'JOURNAL_TEMPLATE' },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
       }),
       this.prisma.journalPage.findMany({
-        where: { journalId: id },
+        where: { journalId: id, scope: 'JOURNAL' },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
       }),
     ]);

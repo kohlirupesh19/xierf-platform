@@ -804,6 +804,7 @@ model JournalPage {
   showInFooter    Boolean      @default(false) @map("show_in_footer")
   showInSitemap   Boolean      @default(true) @map("show_in_sitemap")
   navigationGroup String       @default("policies") @map("navigation_group")
+  scope           String       @default("JOURNAL") @map("scope")
   isCustom        Boolean      @default(false) @map("is_custom")
   headingId       String?      @map("heading_id") @db.Uuid
   publishedAt     DateTime?    @map("published_at")

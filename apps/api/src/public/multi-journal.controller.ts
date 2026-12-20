@@ -392,11 +392,11 @@ export class MultiJournalPublicController {
 
     const [globalPages, journalRows] = await Promise.all([
       this.prisma.journalPage.findMany({
-        where: { journalId: null },
+        where: { journalId: null, scope: 'JOURNAL_TEMPLATE' },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
       }),
       this.prisma.journalPage.findMany({
-        where: { journalId: j.id },
+        where: { journalId: j.id, scope: 'JOURNAL' },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
       }),
     ]);

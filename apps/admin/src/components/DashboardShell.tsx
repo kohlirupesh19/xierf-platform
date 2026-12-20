@@ -227,7 +227,9 @@ export function DashboardShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
-            <JournalSelector compact />
+            {/^\/(journals|volumes|issues|articles|editorial-board|special-issues|calls-for-papers|settings)(\/|$)/.test(pathname) && (
+              <JournalSelector compact />
+            )}
             <div className="hidden text-right sm:block">
               <div className="text-xs font-semibold text-navy-900">{user.email}</div>
               <div className="text-[11px] text-ink-muted">{user.roles.join(', ')}</div>

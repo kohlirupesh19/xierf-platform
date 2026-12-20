@@ -498,6 +498,28 @@ export interface PublicBlogDetail extends PublicBlogSummary {
   contentHtml: string;
 }
 
+export interface PublicMainSitePolicy {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  summary: string | null;
+  displayOrder: number;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  contentHtml?: string;
+  updatedAt: string;
+}
+
+export async function listMainWebsitePolicies(): Promise<PublicMainSitePolicy[]> {
+  const res = await apiGet<{ data: PublicMainSitePolicy[] }>('/main-website/policies', ['pages']);
+  return res?.data ?? [];
+}
+
+export async function getMainWebsitePolicy(slug: string): Promise<PublicMainSitePolicy | null> {
+  return apiGet<PublicMainSitePolicy>(`/main-website/policies/${encodeURIComponent(slug)}`, ['pages']);
+}
+
 export async function listPublishedBlogs(limit = 24): Promise<PublicBlogSummary[]> {
   const res = await apiGet<{ data: PublicBlogSummary[] }>(`/blogs?limit=${limit}`, ['blogs']);
   return res?.data ?? [];

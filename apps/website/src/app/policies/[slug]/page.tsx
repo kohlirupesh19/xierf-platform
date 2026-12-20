@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getPublicPageHref } from '@ijfma/shared-types';
 import {
   formatDate,
   getJournalSettings,
-  getPolicyPage,
+  getMainWebsitePolicy,
+  listMainWebsitePolicies,
   listPublishedPages,
 } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
@@ -19,66 +19,70 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const page = await getPolicyPage(slug);
-  if (!page) return { title: 'Policy Page Not Found' };
+  const policy = await getMainWebsitePolicy(slug);
+  if (!policy) return { title: 'Policy Not Found' };
   return {
-    title: page.seoTitle || page.title,
-    description: page.seoDescription || page.summary || undefined,
+    title: policy.seoTitle || policy.title,
+    description: policy.seoDescription || policy.summary || undefined,
   };
 }
 
-export default async function PolicyDetailPage({
+export default async function MainSitePolicyDetailPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [settings, pages, page] = await Promise.all([
+  const [settings, pages, allPolicies, policy] = await Promise.all([
     getJournalSettings(),
     listPublishedPages(),
-    getPolicyPage(slug),
+    listMainWebsitePolicies(),
+    getMainWebsitePolicy(slug),
   ]);
 
-  if (!page) notFound();
+  if (!policy || !policy.contentHtml) notFound();
 
-  const relatedPages = pages
-    .filter((p) => p.category === page.category && p.slug !== page.slug)
-    .slice(0, 4);
+  const relatedPolicies = allPolicies.filter((p) => p.slug !== policy.slug).slice(0, 6);
 
   return (
     <PolicyLayout
-      title={page.title}
-      subtitle={page.summary}
+      title={policy.title}
+      subtitle={policy.summary}
       breadcrumbs={[
         { label: 'Home', href: '/' },
-        { label: 'Policies', href: '/policies/publication-ethics' },
-        { label: page.title, href: getPublicPageHref(page.slug) },
+        { label: 'Policies', href: '/policies/privacy-policy' },
+        { label: policy.title, href: `/policies/${policy.slug}` },
       ]}
       settings={settings}
       pages={pages}
     >
       <div className="space-y-8">
-        <article className="rounded border border-border-hairline bg-white p-6 md:p-8">
+        <article className="rounded-[12px] border border-[#E5E5E5] bg-white p-6 md:p-8">
+          <div className="mb-3">
+            <span className="inline-block rounded-full bg-[#050505] px-2.5 py-0.5 font-sans text-[10px] font-bold uppercase tracking-[0.04em] text-[#D8FD34]">
+              {policy.category}
+            </span>
+          </div>
           <div
             className="academic-prose"
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(page.contentHtml) }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(policy.contentHtml) }}
           />
-          <p className="mt-8 border-t border-border-hairline pt-4 font-sans text-xs text-ink-muted">
-            Last updated: {formatDate(page.updatedAt)}
+          <p className="mt-8 border-t border-[#E5E5E5] pt-4 font-sans text-xs text-[#525252]">
+            Last updated: {formatDate(policy.updatedAt)}
           </p>
         </article>
 
-        {relatedPages.length > 0 && (
-          <section className="rounded border border-border-hairline bg-surface p-5">
-            <h2 className="font-sans text-xs font-semibold uppercase tracking-[0.06em] text-navy-900">
-              Related Journal Policies
+        {relatedPolicies.length > 0 && (
+          <section className="rounded-[12px] border border-[#E5E5E5] bg-[#F7F7F7] p-5">
+            <h2 className="font-sans text-xs font-bold uppercase tracking-[0.06em] text-[#050505]">
+              More XIERF Organization Policies
             </h2>
             <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {relatedPages.map((rp) => (
+              {relatedPolicies.map((rp) => (
                 <li key={rp.id}>
                   <Link
-                    href={getPublicPageHref(rp.slug)}
-                    className="block rounded border border-border-hairline bg-white px-3.5 py-2 font-sans text-xs font-medium text-accent-blue hover:border-navy-800 hover:text-navy-900"
+                    href={`/policies/${rp.slug}`}
+                    className="block rounded-[8px] border border-[#E5E5E5] bg-white px-3.5 py-2 font-sans text-xs font-medium text-[#050505] hover:border-[#050505]"
                   >
                     {rp.title} &rarr;
                   </Link>
