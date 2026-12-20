@@ -268,8 +268,18 @@ export class JournalsController {
     });
 
     await this.revalidation.revalidatePaths(
-      ['/', '/journals', `/journals/${updated.slug}`, '/sitemap.xml'],
-      ['journals', 'publisher'],
+      [
+        '/',
+        '/about',
+        '/initiatives',
+        '/journals',
+        '/journals/compare',
+        '/editorial-team',
+        `/journals/${updated.slug}`,
+        `/journals/${updated.slug}/about`,
+        '/sitemap.xml',
+      ],
+      ['journals', 'publisher', 'pages'],
       'journal.published',
     );
 
@@ -302,8 +312,18 @@ export class JournalsController {
     });
 
     await this.revalidation.revalidatePaths(
-      ['/', '/journals', `/journals/${updated.slug}`, '/sitemap.xml'],
-      ['journals', 'publisher'],
+      [
+        '/',
+        '/about',
+        '/initiatives',
+        '/journals',
+        '/journals/compare',
+        '/editorial-team',
+        `/journals/${updated.slug}`,
+        `/journals/${updated.slug}/about`,
+        '/sitemap.xml',
+      ],
+      ['journals', 'publisher', 'pages'],
       'journal.unpublished',
     );
 
@@ -335,8 +355,18 @@ export class JournalsController {
     });
 
     await this.revalidation.revalidatePaths(
-      ['/', '/journals', `/journals/${updated.slug}`],
-      ['journals', 'publisher'],
+      [
+        '/',
+        '/about',
+        '/initiatives',
+        '/journals',
+        '/journals/compare',
+        '/editorial-team',
+        `/journals/${updated.slug}`,
+        `/journals/${updated.slug}/about`,
+        '/sitemap.xml',
+      ],
+      ['journals', 'publisher', 'pages'],
       'journal.archived',
     );
     return updated;

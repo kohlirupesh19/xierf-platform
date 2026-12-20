@@ -26,7 +26,7 @@ interface AdminJournalRow {
 
 export default function JournalsAdminPage() {
   const { hasPermission } = useAuth();
-  const { setSelectedJournalSlug } = useJournal();
+  const { setSelectedJournalSlug, refreshJournals } = useJournal();
   const canPublish = hasPermission(PERMISSIONS.JOURNALS_PUBLISH);
   const [rows, setRows] = useState<AdminJournalRow[]>([]);
   const [q, setQ] = useState('');
@@ -62,8 +62,8 @@ export default function JournalsAdminPage() {
     try {
       const endpoint = j.isPublic ? `/admin/journals/${j.id}/unpublish` : `/admin/journals/${j.id}/publish`;
       await apiRequest(endpoint, { method: 'POST' });
-      setMessage(j.isPublic ? `${j.acronym} unpublished (set to Draft).` : `${j.acronym} published to the public directory.`);
-      await load();
+      setMessage(j.isPublic ? `${j.acronym} set to Draft (unpublished).` : `${j.acronym} is now ACTIVE and published publicly.`);
+      await Promise.all([load(), refreshJournals()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Action failed');
     }
@@ -167,7 +167,7 @@ export default function JournalsAdminPage() {
                               : 'bg-navy-900 text-white hover:bg-navy-800'
                           }`}
                         >
-                          {j.isPublic ? 'Unpublish' : 'Publish'}
+                          {j.isPublic ? 'Set Draft' : 'Set Active'}
                         </button>
                       )}
                       {j.isPublic && (

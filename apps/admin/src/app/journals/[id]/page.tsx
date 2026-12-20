@@ -8,6 +8,7 @@ import { PERMISSIONS } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
+import { useJournal } from '@/components/JournalContext';
 import { apiRequest, ApiError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
 import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
 
@@ -16,6 +17,7 @@ type JournalPageItem = JournalPageRecord;
 export default function EditJournalPage() {
   const { id } = useParams<{ id: string }>();
   const { hasPermission } = useAuth();
+  const { refreshJournals } = useJournal();
   const canPublish = hasPermission(PERMISSIONS.JOURNALS_PUBLISH);
   const [tab, setTab] = useState<'profile' | 'pages' | 'content'>('profile');
   const [form, setForm] = useState<Record<string, any>>({});
@@ -150,16 +152,27 @@ export default function EditJournalPage() {
     }
   }
 
-  async function handlePublishToggle() {
+  async function handleStatusChange(nextStatus: 'DRAFT' | 'ACTIVE' | 'ARCHIVED') {
     setError(null);
     setSuccess(null);
     try {
-      await apiRequest(`/admin/journals/${id}/${form.isPublic ? 'unpublish' : 'publish'}`, { method: 'POST' });
-      setSuccess(form.isPublic ? 'Journal unpublished (Draft).' : 'Journal published and visible publicly.');
-      await load();
+      const action = nextStatus === 'ACTIVE' ? 'publish' : nextStatus === 'ARCHIVED' ? 'archive' : 'unpublish';
+      await apiRequest(`/admin/journals/${id}/${action}`, { method: 'POST' });
+      setSuccess(
+        nextStatus === 'ACTIVE'
+          ? 'Journal status changed to ACTIVE and published across the website.'
+          : nextStatus === 'ARCHIVED'
+            ? 'Journal status changed to ARCHIVED.'
+            : 'Journal status changed to DRAFT (hidden from public).',
+      );
+      await Promise.all([load(), refreshJournals()]);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Action failed');
+      setError(err instanceof ApiError ? err.message : 'Status update failed');
     }
+  }
+
+  async function handlePublishToggle() {
+    await handleStatusChange(form.isPublic ? 'DRAFT' : 'ACTIVE');
   }
 
   async function handleExport() {
@@ -213,14 +226,27 @@ export default function EditJournalPage() {
       {/* Journal Hub Tabs + Main Website Scope Strip */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-surface px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-navy-950">Website Visibility:</span>
-          <span
-            className={`rounded px-2 py-0.5 font-semibold uppercase ${
-              form.isPublic ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
-            }`}
-          >
-            {form.isPublic ? 'Live on Main Website & Directory' : 'Draft (Hidden from Public)'}
-          </span>
+          <span className="font-semibold text-navy-950">Journal Status &amp; Visibility:</span>
+          {canPublish ? (
+            <select
+              aria-label="Change journal status"
+              value={String(form.status || 'DRAFT')}
+              onChange={(e) => void handleStatusChange(e.target.value as 'DRAFT' | 'ACTIVE' | 'ARCHIVED')}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-navy-950"
+            >
+              <option value="DRAFT">DRAFT (Hidden from Public)</option>
+              <option value="ACTIVE">ACTIVE (Live on Website)</option>
+              <option value="ARCHIVED">ARCHIVED (Hidden)</option>
+            </select>
+          ) : (
+            <span
+              className={`rounded px-2 py-0.5 font-semibold uppercase ${
+                form.isPublic ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {form.isPublic ? 'Active (Live)' : String(form.status || 'DRAFT')}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3 font-medium">
           <Link href="/publisher-settings" className="text-accent-blue hover:underline">
