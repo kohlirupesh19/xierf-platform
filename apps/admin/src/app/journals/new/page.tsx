@@ -191,11 +191,11 @@ export default function NewJournalPage() {
         </section>
 
         <section className="rounded border border-border-hairline bg-white p-5 space-y-4">
-          <h2 className="border-b border-border-hairline pb-2 text-sm font-bold text-navy-900">Step 4: Editorial &amp; Submission Link</h2>
+          <h2 className="border-b border-border-hairline pb-2 text-sm font-bold text-navy-900">Step 4: Editorial &amp; Submission Email</h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div><label className="block text-xs font-semibold">Editor-in-Chief</label><input value={form.editorInChiefName} onChange={(e) => set('editorInChiefName', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
             <div><label className="block text-xs font-semibold">Editorial Office Email</label><input type="email" value={form.editorialEmail} onChange={(e) => set('editorialEmail', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
-            <div className="sm:col-span-2"><label className="block text-xs font-semibold">Google Form Submission URL</label><input type="url" value={form.googleFormUrl} onChange={(e) => set('googleFormUrl', e.target.value)} placeholder="https://docs.google.com/forms/d/e/..." className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
+            <div className="sm:col-span-2"><label className="block text-xs font-semibold">Manuscript Submission Email</label><input type="email" value={form.googleFormUrl} onChange={(e) => set('googleFormUrl', e.target.value)} placeholder="submissions@xierf.org" className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
           </div>
         </section>
 

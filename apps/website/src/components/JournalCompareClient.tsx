@@ -75,9 +75,14 @@ export function JournalCompareClient({
           </Link>
           {j.submissionsEnabled && j.googleFormUrl && (
             <a
-              href={j.googleFormUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={
+                j.googleFormUrl.includes('@') && !j.googleFormUrl.includes('://')
+                  ? `mailto:${j.googleFormUrl}?subject=${encodeURIComponent(`Manuscript Submission — ${j.acronym}`)}`
+                  : j.googleFormUrl
+              }
+              {...(j.googleFormUrl.includes('://') && !j.googleFormUrl.startsWith('mailto:')
+                ? { target: '_blank', rel: 'noopener noreferrer' }
+                : {})}
               className="inline-flex items-center gap-1 rounded bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800"
             >
               Submit <ExternalLink className="h-3 w-3" aria-hidden="true" />

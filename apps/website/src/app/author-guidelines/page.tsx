@@ -125,12 +125,21 @@ export default async function AuthorGuidelinesPage() {
             </Link>
             {settings.googleFormUrl && (
               <a
-                href={settings.googleFormUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={
+                  settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
+                    ? `mailto:${settings.googleFormUrl}?subject=${encodeURIComponent('Manuscript Submission')}`
+                    : settings.googleFormUrl
+                }
+                {...(settings.googleFormUrl.includes('://') && !settings.googleFormUrl.startsWith('mailto:')
+                  ? { target: '_blank', rel: 'noopener noreferrer' }
+                  : {})}
                 className="inline-flex items-center gap-1.5 rounded bg-white px-4 py-2 font-sans text-xs font-semibold text-navy-950 hover:bg-surface"
               >
-                <span>Open Submission Form</span>
+                <span>
+                  {settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
+                    ? 'Submit via Email'
+                    : 'Submit Manuscript'}
+                </span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             )}

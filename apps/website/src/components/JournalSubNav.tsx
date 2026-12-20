@@ -65,10 +65,15 @@ export function JournalSubNav({
 
           {journal.submissionsEnabled && journal.googleFormUrl ? (
             <a
-              href={journal.googleFormUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded bg-navy-900 px-4 py-2 font-sans text-xs font-medium text-white transition-colors hover:bg-navy-800"
+              href={
+                journal.googleFormUrl.includes('@') && !journal.googleFormUrl.includes('://')
+                  ? `mailto:${journal.googleFormUrl}?subject=${encodeURIComponent(`Manuscript Submission — ${journal.acronym}`)}`
+                  : journal.googleFormUrl
+              }
+              {...(journal.googleFormUrl.includes('://') && !journal.googleFormUrl.startsWith('mailto:')
+                ? { target: '_blank', rel: 'noopener noreferrer' }
+                : {})}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D8FD34] px-4 py-2 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
             >
               <span>Submit Manuscript</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

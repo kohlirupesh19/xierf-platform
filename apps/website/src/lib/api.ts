@@ -280,6 +280,41 @@ export function formatDate(iso: string | null | undefined): string {
   }
 }
 
+/**
+ * Converts a configured submission target (email address, mailto:, or http(s) URL)
+ * into a safe href + display metadata.
+ */
+export function resolveSubmissionTarget(
+  raw: string | null | undefined,
+  journalLabel?: string,
+): { href: string; isEmail: boolean; email: string | null } | null {
+  const val = raw?.trim();
+  if (!val) return null;
+
+  const subject = encodeURIComponent(
+    journalLabel ? `Manuscript Submission — ${journalLabel}` : 'Manuscript Submission',
+  );
+
+  if (val.toLowerCase().startsWith('mailto:')) {
+    const email = val.slice(7).split('?')[0].trim();
+    return {
+      href: val.includes('?') ? val : `mailto:${email}?subject=${subject}`,
+      isEmail: true,
+      email: email || null,
+    };
+  }
+
+  if (val.includes('@') && !val.includes('://')) {
+    return {
+      href: `mailto:${val}?subject=${subject}`,
+      isEmail: true,
+      email: val,
+    };
+  }
+
+  return { href: val, isEmail: false, email: null };
+}
+
 // =========================================================
 // MULTI-JOURNAL PUBLISHER PUBLIC API HELPERS
 // =========================================================

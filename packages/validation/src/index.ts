@@ -22,6 +22,29 @@ export const safeHttpUrlSchema = z
     }
   }, 'Only http:// and https:// URLs are permitted');
 
+export const submissionTargetSchema = z
+  .string()
+  .trim()
+  .refine((val) => {
+    // Allow plain email address (e.g., submissions@xierf.org)
+    if (z.string().email().safeParse(val).success) return true;
+    // Allow mailto: or safe http(s):// URL
+    try {
+      const parsed = new URL(val);
+      return (
+        parsed.protocol === 'mailto:' ||
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'http:'
+      );
+    } catch {
+      return false;
+    }
+  }, 'Must be a valid submission email address (e.g., submissions@xierf.org) or safe URL');
+
+export const optionalSubmissionTargetSchema = z
+  .union([submissionTargetSchema, z.literal(''), z.null(), z.undefined()])
+  .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
+
 export const optionalSafeUrlSchema = z
   .union([safeHttpUrlSchema, z.literal(''), z.null(), z.undefined()])
   .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
@@ -345,7 +368,7 @@ export const updateJournalSettingsSchema = z.object({
   technicalEmail: optionalEmailSchema,
   institutionalAddress: z.string().trim().max(800).optional().nullable(),
   websiteUrl: optionalSafeUrlSchema,
-  googleFormUrl: optionalSafeUrlSchema,
+  googleFormUrl: optionalSubmissionTargetSchema,
   issnPrint: z.string().trim().max(32).optional().nullable(),
   issnOnline: z.string().trim().max(32).optional().nullable(),
   publisherName: z.string().trim().max(200).optional().nullable(),
@@ -441,7 +464,7 @@ export const createJournalSchema = z.object({
   editorialEmail: optionalEmailSchema,
   contactInfo: z.string().trim().max(1000).optional().nullable(),
   websiteUrl: optionalSafeUrlSchema,
-  googleFormUrl: optionalSafeUrlSchema,
+  googleFormUrl: optionalSubmissionTargetSchema,
   submissionsEnabled: z.boolean().default(true),
   submissionInstructions: z.string().trim().max(6000).optional().nullable(),
   submissionNotice: z.string().trim().max(1000).optional().nullable(),

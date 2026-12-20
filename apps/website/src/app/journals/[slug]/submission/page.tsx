@@ -1,14 +1,16 @@
 import { notFound } from 'next/navigation';
-import { ExternalLink } from 'lucide-react';
-import { getPublicJournal } from '@/lib/api';
+import { ExternalLink, Mail } from 'lucide-react';
+import { getPublicJournal, resolveSubmissionTarget } from '@/lib/api';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalSubmissionPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const journal = await getPublicJournal(slug);
   if (!journal) notFound();
+
+  const target = resolveSubmissionTarget(journal.googleFormUrl, journal.acronym);
 
   return (
     <div>
@@ -23,23 +25,41 @@ export default async function JournalSubmissionPage({ params }: { params: Promis
           )}
           <p className="whitespace-pre-line font-body text-base leading-relaxed text-ink">
             {journal.submissionInstructions ||
-              `${journal.name} accepts manuscript submissions through its designated Google Form portal.`}
+              `${journal.name} accepts manuscript submissions directly via email. Please attach your anonymized manuscript and separate title page when sending your submission.`}
           </p>
 
-          {journal.submissionsEnabled && journal.googleFormUrl ? (
-            <a
-              href={journal.googleFormUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded bg-navy-900 px-5 py-2.5 font-sans text-sm font-medium text-white hover:bg-navy-800"
-            >
-              <span>Open Submission Form</span>
-              <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            </a>
+          {journal.submissionsEnabled && target ? (
+            <div className="space-y-3">
+              {target.isEmail && target.email && (
+                <p className="font-sans text-sm text-ink">
+                  Send manuscripts to:{' '}
+                  <a href={target.href} className="font-semibold text-navy-950 underline decoration-[#D8FD34] decoration-2 underline-offset-4">
+                    {target.email}
+                  </a>
+                </p>
+              )}
+              <a
+                href={target.href}
+                {...(!target.isEmail ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                className="inline-flex items-center gap-2 rounded-full bg-[#D8FD34] px-5 py-2.5 font-sans text-sm font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
+              >
+                {target.isEmail ? (
+                  <>
+                    <Mail className="h-4 w-4" aria-hidden="true" />
+                    <span>Submit Manuscript via Email</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Open Submission Portal</span>
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </a>
+            </div>
           ) : (
             <div className="rounded border border-border-hairline bg-surface p-4 font-body text-sm text-ink-muted">
               {journal.submissionsEnabled
-                ? 'The submission form link for this journal has not been configured yet by the editorial office.'
+                ? 'The submission email address for this journal has not been configured yet by the editorial office.'
                 : 'Manuscript submissions are currently closed for this journal.'}
             </div>
           )}

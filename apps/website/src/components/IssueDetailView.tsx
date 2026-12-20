@@ -22,8 +22,14 @@ export function IssueDetailView({
   badgeLabel?: string;
 }) {
   const pubDateFormatted = issue.publicationDate ? formatDate(issue.publicationDate) : null;
-  const submitHref = settings.googleFormUrl || '/submission';
-  const submitExternal = Boolean(settings.googleFormUrl);
+  const rawSubmit = settings.googleFormUrl;
+  const isEmailSubmit = Boolean(rawSubmit && rawSubmit.includes('@') && !rawSubmit.includes('://'));
+  const submitHref = rawSubmit
+    ? isEmailSubmit
+      ? `mailto:${rawSubmit}?subject=${encodeURIComponent('Manuscript Submission')}`
+      : rawSubmit
+    : '/submission';
+  const submitExternal = Boolean(rawSubmit && !isEmailSubmit && !rawSubmit.startsWith('mailto:'));
 
   return (
     <div className="space-y-10">

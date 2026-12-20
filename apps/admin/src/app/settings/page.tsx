@@ -103,13 +103,16 @@ export default function JournalSettingsPage() {
 
           <section className="rounded border-2 border-navy-900 bg-white p-5 space-y-3">
             <h2 className="text-sm font-bold uppercase tracking-wider text-navy-900">
-              {selectedJournal.acronym} — Google Forms Submission URL
+              {selectedJournal.acronym} — Manuscript Submission Email
             </h2>
+            <p className="text-xs text-ink-muted">
+              Enter the email address where authors should send manuscripts for {selectedJournal.acronym}.
+            </p>
             <input
-              type="url"
+              type="email"
               value={form.googleFormUrl || ''}
               onChange={(e) => set('googleFormUrl', e.target.value)}
-              placeholder="https://docs.google.com/forms/d/e/..."
+              placeholder="submissions@xierf.org"
               className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
             />
             <label className="flex items-center gap-2 text-xs font-medium text-navy-900">

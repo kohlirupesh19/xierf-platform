@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import { CheckSquare, ExternalLink, Info, Mail } from 'lucide-react';
-import { getJournalSettings, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, listPublishedPages, resolveSubmissionTarget } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Submission Process',
-  description: 'How to submit a manuscript to IJFMA via the official Google Forms submission link.',
+  description: 'How to submit a manuscript via email to the editorial office.',
 };
 
 const CHECKLIST = [
@@ -25,11 +25,15 @@ export default async function SubmissionPage() {
     getJournalSettings(),
     listPublishedPages(),
   ]);
+  const target = resolveSubmissionTarget(
+    settings.googleFormUrl || settings.editorialEmail || settings.journalEmail,
+    settings.journalAbbreviation,
+  );
 
   return (
     <PolicyLayout
       title="Manuscript Submission"
-      subtitle="Submit anonymized manuscripts to IJFMA through the official Google Forms submission portal."
+      subtitle="Submit anonymized manuscripts directly to the editorial office via email."
       breadcrumbs={[
         { label: 'Home', href: '/' },
         { label: 'For Authors', href: '/author-guidelines' },
@@ -39,25 +43,43 @@ export default async function SubmissionPage() {
       pages={pages}
     >
       <div className="space-y-8">
-        {/* Google Forms Portal */}
+        {/* Email Submission */}
         <section className="rounded border border-border-hairline bg-surface p-6 md:p-8">
           <h2 className="font-serif text-2xl font-semibold text-navy-950">
-            Official Submission Portal
+            Official Email Submission
           </h2>
-          {settings.googleFormUrl ? (
+          {target ? (
             <>
               <p className="mt-2 font-body text-base leading-relaxed text-ink">
-                New manuscripts are submitted via the journal&rsquo;s official Google Forms portal. No public website account registration is required. Clicking the button below opens the submission form in a new browser tab.
+                {target.isEmail
+                  ? 'Send your anonymized manuscript and separate title page directly to our editorial submission email. No public website account registration is required.'
+                  : 'New manuscripts are submitted via the official submission portal. No public website account registration is required.'}
               </p>
+              {target.isEmail && target.email && (
+                <p className="mt-3 font-sans text-sm text-ink">
+                  Submission Email:{' '}
+                  <a href={target.href} className="font-semibold text-navy-950 underline decoration-[#D8FD34] decoration-2 underline-offset-4">
+                    {target.email}
+                  </a>
+                </p>
+              )}
               <div className="mt-5">
                 <a
-                  href={settings.googleFormUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded bg-navy-900 px-5 py-2.5 font-sans text-sm font-medium text-white transition-colors hover:bg-navy-800"
+                  href={target.href}
+                  {...(!target.isEmail ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#D8FD34] px-5 py-2.5 font-sans text-sm font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
                 >
-                  <span>Open Google Forms Submission Portal</span>
-                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                  {target.isEmail ? (
+                    <>
+                      <Mail className="h-4 w-4" aria-hidden="true" />
+                      <span>Submit Manuscript via Email</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Open Submission Portal</span>
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    </>
+                  )}
                 </a>
               </div>
             </>
@@ -66,10 +88,10 @@ export default async function SubmissionPage() {
               <Info className="mt-0.5 h-5 w-5 shrink-0 text-gold-600" aria-hidden="true" />
               <div>
                 <p className="font-sans text-sm font-semibold">
-                  Submission Form URL Not Yet Configured
+                  Submission Email Not Yet Configured
                 </p>
                 <p className="mt-1 font-body text-sm text-ink">
-                  The editorial office has not yet published the active Google Forms submission URL in Journal Settings. Please check back soon or contact the editorial office for assistance.
+                  The editorial office has not yet published the active manuscript submission email in Journal Settings. Please check back soon or contact the editorial office for assistance.
                 </p>
               </div>
             </div>

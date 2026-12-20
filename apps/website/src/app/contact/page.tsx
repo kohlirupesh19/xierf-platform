@@ -110,17 +110,26 @@ export default async function ContactPage() {
             Manuscript Submissions
           </h2>
           <p className="mt-1.5 font-body text-sm text-ink-muted">
-            Manuscripts should be submitted through the official Google Forms submission portal rather than sent via email.
+            Manuscripts should be submitted via email to the editorial office with your anonymized paper and title page attached.
           </p>
           <div className="mt-4">
             {settings.googleFormUrl ? (
               <a
-                href={settings.googleFormUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded bg-navy-900 px-5 py-2.5 font-sans text-xs font-medium text-white hover:bg-navy-800"
+                href={
+                  settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
+                    ? `mailto:${settings.googleFormUrl}?subject=${encodeURIComponent('Manuscript Submission')}`
+                    : settings.googleFormUrl
+                }
+                {...(settings.googleFormUrl.includes('://') && !settings.googleFormUrl.startsWith('mailto:')
+                  ? { target: '_blank', rel: 'noopener noreferrer' }
+                  : {})}
+                className="inline-flex items-center gap-2 rounded-full bg-[#D8FD34] px-5 py-2.5 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] hover:-translate-y-0.5"
               >
-                <span>Open Submission Form</span>
+                <span>
+                  {settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
+                    ? `Email Submission (${settings.googleFormUrl})`
+                    : 'Submit Manuscript'}
+                </span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             ) : (
