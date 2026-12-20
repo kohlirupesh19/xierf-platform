@@ -8,6 +8,7 @@ export interface JournalNavLink {
   key: string;
   label: string;
   href: string;
+  children?: JournalNavLink[];
 }
 
 export function JournalSubNavMenu({
@@ -25,7 +26,7 @@ export function JournalSubNavMenu({
   customItems: JournalNavLink[];
   policiesIndexHref: string;
 }) {
-  const [openMenu, setOpenMenu] = useState<'policies' | 'more' | null>(null);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -52,22 +53,83 @@ export function JournalSubNavMenu({
     <nav
       ref={navRef}
       aria-label={`${journalAcronym} navigation`}
-      className="-mb-px flex items-center gap-0.5 overflow-x-auto pb-0.5 lg:overflow-visible"
+      className="-mb-px flex items-center gap-0.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-visible"
     >
       {coreItems.map((item) => {
         const isActive = item.key === activeKey;
+        const hasChildren = Boolean(item.children && item.children.length > 0);
+        const menuId = `item-${item.key}`;
+
+        if (!hasChildren) {
+          return (
+            <Link
+              key={item.key}
+              href={item.href}
+              className={`whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
+                isActive
+                  ? 'border-navy-900 text-navy-950'
+                  : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
+              }`}
+            >
+              {item.label}
+            </Link>
+          );
+        }
+
         return (
-          <Link
+          <div
             key={item.key}
-            href={item.href}
-            className={`whitespace-nowrap border-b-2 px-3 py-2.5 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
-              isActive
-                ? 'border-navy-900 text-navy-950'
-                : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
-            }`}
+            className="relative shrink-0"
+            onMouseEnter={() => setOpenMenu(menuId)}
+            onMouseLeave={() => setOpenMenu((cur) => (cur === menuId ? null : cur))}
           >
-            {item.label}
-          </Link>
+            <div className="flex items-center">
+              <Link
+                href={item.href}
+                className={`whitespace-nowrap border-b-2 py-2.5 pl-3 pr-1 font-sans text-xs font-semibold uppercase tracking-[0.04em] transition-colors ${
+                  isActive
+                    ? 'border-navy-900 text-navy-950'
+                    : 'border-transparent text-ink-muted hover:border-border-hairline hover:text-navy-900'
+                }`}
+              >
+                {item.label}
+              </Link>
+              <button
+                type="button"
+                aria-expanded={openMenu === menuId}
+                aria-label={`Toggle ${item.label} submenu`}
+                onClick={() => setOpenMenu((cur) => (cur === menuId ? null : menuId))}
+                className="border-b-2 border-transparent py-2.5 pl-0.5 pr-2 text-ink-muted hover:text-navy-900"
+              >
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {openMenu === menuId && (
+              <ul className="fixed left-4 right-4 z-50 mt-0 max-h-[65vh] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-white p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)] lg:absolute lg:left-0 lg:right-auto lg:min-w-[16rem]">
+                <li>
+                  <Link
+                    href={item.href}
+                    onClick={() => setOpenMenu(null)}
+                    className="block rounded-[8px] border-b border-[#F0F0F0] px-3.5 py-2 font-sans text-xs font-bold uppercase tracking-[0.04em] text-[#050505] hover:bg-[#D8FD34]/40"
+                  >
+                    {item.label} Overview
+                  </Link>
+                </li>
+                {item.children!.map((child) => (
+                  <li key={child.href}>
+                    <Link
+                      href={child.href}
+                      onClick={() => setOpenMenu(null)}
+                      className="block rounded-[8px] px-3.5 py-2 font-sans text-sm text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]"
+                    >
+                      {child.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         );
       })}
 
@@ -119,7 +181,7 @@ export function JournalSubNavMenu({
         </div>
       )}
 
-      {/* Dynamic Custom / Extra Pages Dropdown populated from dashboard */}
+      {/* Dynamic More Dropdown populated from dashboard */}
       {customItems.length > 0 && (
         <div
           className="relative shrink-0"

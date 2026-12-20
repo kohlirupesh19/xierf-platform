@@ -36,29 +36,57 @@ export async function JournalSubNav({
   const base = `/journals/${journal.slug}`;
   const dynamicPages = await listJournalPages(journal.slug);
 
+  const visiblePages = dynamicPages.filter((p) => p.isVisibleInNav && p.navigationGroup !== 'hidden' && p.navigationGroup !== 'footer');
+
+  // Helper to resolve href for a dynamic page
+  const pageHref = (p: (typeof visiblePages)[number]) =>
+    p.isCustom || p.navigationGroup === 'main' || p.navigationGroup.startsWith('dropdown:')
+      ? `${base}/${p.baseSlug}`
+      : `${base}/policies/${p.baseSlug}`;
+
+  // Group any pages assigned to `dropdown:<parentKey>`
+  const dropdownChildrenMap = new Map<string, JournalNavLink[]>();
+  for (const p of visiblePages) {
+    if (p.navigationGroup.startsWith('dropdown:')) {
+      const parentKey = p.navigationGroup.slice('dropdown:'.length);
+      const list = dropdownChildrenMap.get(parentKey) ?? [];
+      list.push({ key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
+      dropdownChildrenMap.set(parentKey, list);
+    }
+  }
+
+  // Built-in core tabs (with any dashboard-assigned dropdown children attached)
   const coreItems: JournalNavLink[] = [
     { key: 'home', label: 'Journal Home', href: base },
-    { key: 'about', label: 'About', href: `${base}/about` },
-    { key: 'aim-and-scope', label: 'Aims & Scope', href: `${base}/aim-and-scope` },
-    { key: 'editorial-board', label: 'Editorial Board', href: `${base}/editorial-board` },
+    { key: 'about', label: 'About', href: `${base}/about`, children: dropdownChildrenMap.get('about') },
+    { key: 'aim-and-scope', label: 'Aims & Scope', href: `${base}/aim-and-scope`, children: dropdownChildrenMap.get('aim-and-scope') },
+    { key: 'editorial-board', label: 'Editorial Board', href: `${base}/editorial-board`, children: dropdownChildrenMap.get('editorial-board') },
     { key: 'current-issue', label: 'Current Issue', href: `${base}/current-issue` },
     { key: 'archives', label: 'Archives', href: `${base}/archives` },
     { key: 'articles', label: 'Articles', href: `${base}/articles` },
-    { key: 'author-guidelines', label: 'Author Guidelines', href: `${base}/author-guidelines` },
-    { key: 'apc', label: 'APC', href: `${base}/apc` },
-    { key: 'contact', label: 'Contact', href: `${base}/contact` },
+    { key: 'author-guidelines', label: 'Author Guidelines', href: `${base}/author-guidelines`, children: dropdownChildrenMap.get('author-guidelines') },
+    { key: 'apc', label: 'APC', href: `${base}/apc`, children: dropdownChildrenMap.get('apc') },
+    { key: 'contact', label: 'Contact', href: `${base}/contact`, children: dropdownChildrenMap.get('contact') },
   ];
 
-  // Dynamically populate Policies dropdown with ALL published policy/ethics/author pages configured for this journal
-  const policyItems: JournalNavLink[] = dynamicPages
+  // Top-level custom / template pages explicitly placed on the Main Navbar (`navigationGroup === 'main'`)
+  const mainNavCustomTabs: JournalNavLink[] = visiblePages
+    .filter((p) => p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug))
+    .map((p) => ({
+      key: `main-${p.baseSlug}`,
+      label: p.title,
+      href: pageHref(p),
+      children: dropdownChildrenMap.get(p.baseSlug),
+    }));
+
+  const combinedCoreItems = [...coreItems, ...mainNavCustomTabs];
+
+  // Dynamic Policies Dropdown (`navigationGroup === 'policies'`)
+  const policyItems: JournalNavLink[] = visiblePages
     .filter(
       (p) =>
-        p.isVisibleInNav &&
-        !p.isCustom &&
-        (p.navigationGroup === 'policies' ||
-          p.category === 'POLICY' ||
-          p.category === 'ETHICS' ||
-          (p.category === 'AUTHOR' && !BUILT_IN_SLUGS.has(p.baseSlug))),
+        p.navigationGroup === 'policies' ||
+        (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS')),
     )
     .map((p) => ({
       key: `policy-${p.baseSlug}`,
@@ -66,17 +94,13 @@ export async function JournalSubNav({
       href: `${base}/policies/${p.baseSlug}`,
     }));
 
-  // Dynamically populate More dropdown with ALL published custom pages or extra main-nav pages
-  const customItems: JournalNavLink[] = dynamicPages
-    .filter(
-      (p) =>
-        p.isVisibleInNav &&
-        (p.isCustom || (p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug))),
-    )
+  // Dynamic More Dropdown (`navigationGroup === 'more'`)
+  const moreItems: JournalNavLink[] = visiblePages
+    .filter((p) => p.navigationGroup === 'more')
     .map((p) => ({
-      key: `custom-${p.baseSlug}`,
+      key: `more-${p.baseSlug}`,
       label: p.title,
-      href: p.isCustom ? `${base}/${p.baseSlug}` : `${base}/policies/${p.baseSlug}`,
+      href: pageHref(p),
     }));
 
   return (
@@ -133,9 +157,9 @@ export async function JournalSubNav({
         <JournalSubNavMenu
           journalAcronym={journal.acronym}
           activeKey={active}
-          coreItems={coreItems}
+          coreItems={combinedCoreItems}
           policyItems={policyItems}
-          customItems={customItems}
+          customItems={moreItems}
           policiesIndexHref={`${base}/policies`}
         />
       </div>
