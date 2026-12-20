@@ -11,6 +11,7 @@ import { useAuth } from '@/components/AuthContext';
 import { useJournal } from '@/components/JournalContext';
 import { apiRequest, ApiError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
 import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
+import { JournalNavigationBuilder } from '@/components/JournalNavigationBuilder';
 
 type JournalPageItem = JournalPageRecord;
 
@@ -19,7 +20,7 @@ export default function EditJournalPage() {
   const { hasPermission } = useAuth();
   const { refreshJournals } = useJournal();
   const canPublish = hasPermission(PERMISSIONS.JOURNALS_PUBLISH);
-  const [tab, setTab] = useState<'profile' | 'pages' | 'content'>('profile');
+  const [tab, setTab] = useState<'profile' | 'pages' | 'builder' | 'content'>('profile');
   const [form, setForm] = useState<Record<string, any>>({});
   const [pages, setPages] = useState<JournalPageItem[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>('');
@@ -269,13 +270,14 @@ export default function EditJournalPage() {
       <div className="mb-6 flex gap-1 border-b border-border-hairline">
         {[
           { id: 'profile', label: 'Profile, Cover & Settings' },
+          { id: 'builder', label: 'Website Builder (Navbar & Footer)' },
           { id: 'pages', label: `Journal Pages & Policies (${pages.length})` },
           { id: 'content', label: `Volumes & Issues (${volumes.length} vol · ${issues.length} iss)` },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
-            onClick={() => setTab(t.id as 'profile' | 'pages' | 'content')}
+            onClick={() => setTab(t.id as 'profile' | 'pages' | 'builder' | 'content')}
             className={`border-b-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide transition-colors ${
               tab === t.id ? 'border-navy-900 text-navy-950' : 'border-transparent text-ink-muted hover:text-navy-900'
             }`}
@@ -358,6 +360,15 @@ export default function EditJournalPage() {
             </button>
           </div>
         </form>
+      )}
+
+      {tab === 'builder' && (
+        <JournalNavigationBuilder
+          journalId={id}
+          journalSlug={form.slug || ''}
+          journalAcronym={form.acronym || 'Journal'}
+          pages={pages}
+        />
       )}
 
       {tab === 'pages' && (

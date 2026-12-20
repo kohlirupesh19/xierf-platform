@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
-import { listJournalPages } from '@/lib/api';
+import { getJournalNavigation, listJournalPages, type PublicJournalNavItem } from '@/lib/api';
 import { Breadcrumbs } from './Breadcrumbs';
 import { JournalSubNavMenu, type JournalNavLink } from './JournalSubNavMenu';
 
@@ -59,85 +59,132 @@ export async function JournalSubNav({
     | 'custom';
 }) {
   const base = `/journals/${journal.slug}`;
-  const dynamicPages = await listJournalPages(journal.slug);
+  const [navRes, dynamicPages] = await Promise.all([
+    getJournalNavigation(journal.slug),
+    listJournalPages(journal.slug),
+  ]);
 
-  // Deduplicate incoming pages by normalized baseSlug first (keeps first resolved record)
-  const seenPageSlugs = new Set<string>();
-  const visiblePages = dynamicPages.filter((p) => {
-    const norm = p.baseSlug.toLowerCase().trim();
-    if (seenPageSlugs.has(norm)) return false;
-    seenPageSlugs.add(norm);
-    return p.isVisibleInNav && p.navigationGroup !== 'hidden' && p.navigationGroup !== 'footer';
-  });
+  // Helper to resolve href for a dynamic page
+  const pageBySlug = new Map(dynamicPages.map((p) => [p.baseSlug, p]));
+  const resolvePageHref = (slug: string) => {
+    const meta = pageBySlug.get(slug);
+    if (!meta) return `${base}/${slug}`;
+    return meta.isCustom || meta.navigationGroup === 'main' || meta.navigationGroup.startsWith('dropdown:')
+      ? `${base}/${slug}`
+      : `${base}/policies/${slug}`;
+  };
 
-  const pageHref = (p: (typeof visiblePages)[number]) =>
-    p.isCustom || p.navigationGroup === 'main' || p.navigationGroup.startsWith('dropdown:')
-      ? `${base}/${p.baseSlug}`
-      : `${base}/policies/${p.baseSlug}`;
+  let combinedCoreItems: JournalNavLink[] = [];
+  let policyItems: JournalNavLink[] = [];
+  let moreItems: JournalNavLink[] = [];
 
-  // Group pages assigned to `dropdown:<parentKey>`
-  const dropdownChildrenMap = new Map<string, JournalNavLink[]>();
-  for (const p of visiblePages) {
-    if (p.navigationGroup.startsWith('dropdown:')) {
-      const parentKey = p.navigationGroup.slice('dropdown:'.length);
-      const list = dropdownChildrenMap.get(parentKey) ?? [];
-      list.push({ key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
-      dropdownChildrenMap.set(parentKey, list);
+  if (navRes.items.length > 0) {
+    // 100% Database-driven Website Builder navigation tree (multi-level, zero hardcoded core tabs!)
+    const byParent = new Map<string | null, PublicJournalNavItem[]>();
+    for (const item of navRes.items) {
+      if (!item.isVisible) continue;
+      const key = item.parentId || null;
+      const list = byParent.get(key) ?? [];
+      list.push(item);
+      byParent.set(key, list);
     }
-  }
 
-  // Built-in core tabs (with any dashboard-assigned dropdown children attached)
-  const coreItems: JournalNavLink[] = [
-    { key: 'home', label: 'Journal Home', href: base },
-    { key: 'about', label: 'About', href: `${base}/about`, children: dropdownChildrenMap.get('about') },
-    { key: 'aim-and-scope', label: 'Aims & Scope', href: `${base}/aim-and-scope`, children: dropdownChildrenMap.get('aim-and-scope') },
-    { key: 'editorial-board', label: 'Editorial Board', href: `${base}/editorial-board`, children: dropdownChildrenMap.get('editorial-board') },
-    { key: 'current-issue', label: 'Current Issue', href: `${base}/current-issue` },
-    { key: 'archives', label: 'Archives', href: `${base}/archives` },
-    { key: 'articles', label: 'Articles', href: `${base}/articles` },
-    { key: 'author-guidelines', label: 'Author Guidelines', href: `${base}/author-guidelines`, children: dropdownChildrenMap.get('author-guidelines') },
-    { key: 'apc', label: 'APC', href: `${base}/apc`, children: dropdownChildrenMap.get('apc') },
-    { key: 'contact', label: 'Contact', href: `${base}/contact`, children: dropdownChildrenMap.get('contact') },
-  ];
+    const buildTree = (parentId: string | null, depth = 0): JournalNavLink[] => {
+      if (depth > 3) return [];
+      const list = byParent.get(parentId) ?? [];
+      return list.map((it) => {
+        const href =
+          it.itemType === 'HOME'
+            ? base
+            : it.itemType === 'PAGE' && it.pageSlug
+              ? resolvePageHref(it.pageSlug)
+              : it.url || '#';
+        const children = buildTree(it.id, depth + 1);
+        return {
+          key: it.id,
+          label: it.label,
+          href,
+          openInNewTab: it.openInNewTab,
+          children: children.length > 0 ? children : undefined,
+        };
+      });
+    };
 
-  // Top-level custom pages explicitly placed on Main Navbar
-  const mainNavCustomTabs: JournalNavLink[] = visiblePages
-    .filter((p) => p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
-    .map((p) => ({
-      key: `main-${p.baseSlug}`,
-      label: p.title,
-      href: pageHref(p),
-      children: dropdownChildrenMap.get(p.baseSlug),
-    }));
+    combinedCoreItems = buildTree(null, 0);
+  } else {
+    // Seamless fallback to dynamic JournalPages grouping when no custom nav tree has been initialized yet
+    const seenPageSlugs = new Set<string>();
+    const visiblePages = dynamicPages.filter((p) => {
+      const norm = p.baseSlug.toLowerCase().trim();
+      if (seenPageSlugs.has(norm)) return false;
+      seenPageSlugs.add(norm);
+      return p.isVisibleInNav && p.navigationGroup !== 'hidden' && p.navigationGroup !== 'footer';
+    });
 
-  const combinedCoreItems = dedupeLinks([...coreItems, ...mainNavCustomTabs]);
+    const pageHref = (p: (typeof visiblePages)[number]) =>
+      p.isCustom || p.navigationGroup === 'main' || p.navigationGroup.startsWith('dropdown:')
+        ? `${base}/${p.baseSlug}`
+        : `${base}/policies/${p.baseSlug}`;
 
-  // Dynamic Policies Dropdown (excludes built-in core slugs so About/Editorial Board/Author Guidelines never duplicate!)
-  const policyItems = dedupeLinks(
-    visiblePages
-      .filter(
-        (p) =>
-          !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) &&
-          (p.navigationGroup === 'policies' ||
-            (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS'))),
-      )
+    const dropdownChildrenMap = new Map<string, JournalNavLink[]>();
+    for (const p of visiblePages) {
+      if (p.navigationGroup.startsWith('dropdown:')) {
+        const parentKey = p.navigationGroup.slice('dropdown:'.length);
+        const list = dropdownChildrenMap.get(parentKey) ?? [];
+        list.push({ key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
+        dropdownChildrenMap.set(parentKey, list);
+      }
+    }
+
+    const coreItems: JournalNavLink[] = [
+      { key: 'home', label: 'Journal Home', href: base },
+      { key: 'about', label: 'About', href: `${base}/about`, children: dropdownChildrenMap.get('about') },
+      { key: 'aim-and-scope', label: 'Aims & Scope', href: `${base}/aim-and-scope`, children: dropdownChildrenMap.get('aim-and-scope') },
+      { key: 'editorial-board', label: 'Editorial Board', href: `${base}/editorial-board`, children: dropdownChildrenMap.get('editorial-board') },
+      { key: 'current-issue', label: 'Current Issue', href: `${base}/current-issue` },
+      { key: 'archives', label: 'Archives', href: `${base}/archives` },
+      { key: 'articles', label: 'Articles', href: `${base}/articles` },
+      { key: 'author-guidelines', label: 'Author Guidelines', href: `${base}/author-guidelines`, children: dropdownChildrenMap.get('author-guidelines') },
+      { key: 'apc', label: 'APC', href: `${base}/apc`, children: dropdownChildrenMap.get('apc') },
+      { key: 'contact', label: 'Contact', href: `${base}/contact`, children: dropdownChildrenMap.get('contact') },
+    ];
+
+    const mainNavCustomTabs: JournalNavLink[] = visiblePages
+      .filter((p) => p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
       .map((p) => ({
-        key: `policy-${p.baseSlug}`,
-        label: p.title,
-        href: `${base}/policies/${p.baseSlug}`,
-      })),
-  );
-
-  // Dynamic More Dropdown
-  const moreItems = dedupeLinks(
-    visiblePages
-      .filter((p) => p.navigationGroup === 'more' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
-      .map((p) => ({
-        key: `more-${p.baseSlug}`,
+        key: `main-${p.baseSlug}`,
         label: p.title,
         href: pageHref(p),
-      })),
-  );
+        children: dropdownChildrenMap.get(p.baseSlug),
+      }));
+
+    combinedCoreItems = dedupeLinks([...coreItems, ...mainNavCustomTabs]);
+
+    policyItems = dedupeLinks(
+      visiblePages
+        .filter(
+          (p) =>
+            !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) &&
+            (p.navigationGroup === 'policies' ||
+              (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS'))),
+        )
+        .map((p) => ({
+          key: `policy-${p.baseSlug}`,
+          label: p.title,
+          href: `${base}/policies/${p.baseSlug}`,
+        })),
+    );
+
+    moreItems = dedupeLinks(
+      visiblePages
+        .filter((p) => p.navigationGroup === 'more' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
+        .map((p) => ({
+          key: `more-${p.baseSlug}`,
+          label: p.title,
+          href: pageHref(p),
+        })),
+    );
+  }
 
   return (
     <div className="border-b border-border-hairline bg-surface">

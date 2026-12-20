@@ -385,6 +385,7 @@ model Journal {
   displayOrder           Int           @default(0) @map("display_order")
   seoTitle               String?       @map("seo_title")
   seoDescription         String?       @map("seo_description")
+  footerConfig           Json?         @map("footer_config")
   publishedAt            DateTime?     @map("published_at")
   unpublishedAt          DateTime?     @map("unpublished_at")
   archivedAt             DateTime?     @map("archived_at")
@@ -402,6 +403,7 @@ model Journal {
   specialIssues        SpecialIssue[]
   callsForPapers       CallForPapers[]
   pages                JournalPage[]
+  navItems             JournalNavItem[]
   announcements        Announcement[]
   mediaFiles           MediaFile[]                  @relation("JournalMedia")
   userAssignments      UserJournalAssignment[]
@@ -813,6 +815,28 @@ model JournalPage {
   @@index([category, isPublished])
   @@index([journalId, isPublished, displayOrder])
   @@map("journal_pages")
+}
+
+model JournalNavItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  journalId    String   @map("journal_id") @db.Uuid
+  label        String
+  itemType     String   @default("PAGE") @map("item_type")
+  url          String?
+  pageSlug     String?  @map("page_slug")
+  parentId     String?  @map("parent_id") @db.Uuid
+  displayOrder Int      @default(0) @map("display_order")
+  isVisible    Boolean  @default(true) @map("is_visible")
+  openInNewTab Boolean  @default(false) @map("open_in_new_tab")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  journal  Journal          @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  parent   JournalNavItem?  @relation("JournalNavTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children JournalNavItem[] @relation("JournalNavTree")
+
+  @@index([journalId, parentId, displayOrder])
+  @@map("journal_nav_items")
 }
 
 model Announcement {

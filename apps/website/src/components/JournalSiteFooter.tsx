@@ -1,14 +1,16 @@
 import Link from 'next/link';
 import { Mail } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
-import type { PublicJournalPageItem } from '@/lib/api';
+import type { PublicJournalFooterConfig, PublicJournalPageItem } from '@/lib/api';
 
 export function JournalSiteFooter({
   journal,
   pages,
+  footerConfig,
 }: {
   journal: PublicJournalDetail;
   pages: PublicJournalPageItem[];
+  footerConfig?: PublicJournalFooterConfig | null;
 }) {
   const base = `/journals/${journal.slug}`;
 
@@ -81,7 +83,7 @@ export function JournalSiteFooter({
             </ul>
           </div>
 
-          {footerLinks.length > 0 && (
+          {(footerLinks.length > 0 || (footerConfig?.customLinks && footerConfig.customLinks.length > 0)) && (
             <div className="space-y-2">
               <h3 className="font-sans text-[11px] font-bold uppercase tracking-[0.06em] text-[#050505]">
                 More
@@ -100,6 +102,24 @@ export function JournalSiteFooter({
                     </li>
                   );
                 })}
+                {footerConfig?.customLinks?.map((lnk, idx) => (
+                  <li key={`custom-footer-${idx}`}>
+                    {lnk.openInNewTab || lnk.url.startsWith('http') ? (
+                      <a
+                        href={lnk.url}
+                        target={lnk.openInNewTab ? '_blank' : undefined}
+                        rel={lnk.openInNewTab ? 'noopener noreferrer' : undefined}
+                        className="hover:text-[#050505] hover:underline"
+                      >
+                        {lnk.label}
+                      </a>
+                    ) : (
+                      <Link href={lnk.url} className="hover:text-[#050505] hover:underline">
+                        {lnk.label}
+                      </Link>
+                    )}
+                  </li>
+                ))}
               </ul>
             </div>
           )}
@@ -109,8 +129,12 @@ export function JournalSiteFooter({
       <div className="border-t border-[#E5E5E5] bg-white">
         <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-2 px-4 py-4 font-sans text-[11px] text-[#525252] sm:flex-row sm:items-center sm:px-6 lg:px-8">
           <p>
-            &copy; {new Date().getFullYear()} {journal.name}.
-            {journal.licenseName ? ` Licensed under ${journal.licenseName}.` : ''}
+            {footerConfig?.copyrightText || (
+              <>
+                &copy; {new Date().getFullYear()} {journal.name}.
+                {journal.licenseName ? ` Licensed under ${journal.licenseName}.` : ''}
+              </>
+            )}
           </p>
           <p>
             Published on{' '}

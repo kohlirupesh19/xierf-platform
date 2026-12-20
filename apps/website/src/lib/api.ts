@@ -406,6 +406,34 @@ export interface PublicJournalPageItem {
   updatedAt: string;
 }
 
+export interface PublicJournalNavItem {
+  id: string;
+  label: string;
+  itemType: string;
+  url: string | null;
+  pageSlug: string | null;
+  parentId: string | null;
+  displayOrder: number;
+  isVisible: boolean;
+  openInNewTab: boolean;
+}
+
+export interface PublicJournalFooterConfig {
+  copyrightText?: string | null;
+  customLinks?: Array<{ label: string; url: string; openInNewTab?: boolean }>;
+}
+
+export async function getJournalNavigation(slug: string): Promise<{
+  items: PublicJournalNavItem[];
+  footerConfig: PublicJournalFooterConfig | null;
+}> {
+  const res = await apiGet<{
+    items: PublicJournalNavItem[];
+    footerConfig: PublicJournalFooterConfig | null;
+  }>(`/journals/${encodeURIComponent(slug)}/navigation`, ['journals', 'pages']);
+  return res ?? { items: [], footerConfig: null };
+}
+
 export async function listJournalPages(slug: string): Promise<PublicJournalPageItem[]> {
   const res = await apiGet<{ data: PublicJournalPageItem[] }>(
     `/journals/${encodeURIComponent(slug)}/pages`,

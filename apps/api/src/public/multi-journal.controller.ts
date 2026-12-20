@@ -345,6 +345,25 @@ export class MultiJournalPublicController {
     };
   }
 
+  @Get('journals/:slug/navigation')
+  async getJournalNavigation(@Param('slug') slug: string) {
+    const j = await this.prisma.journal.findFirst({
+      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      select: { id: true, slug: true, footerConfig: true },
+    });
+    if (!j) throw new NotFoundException('Journal not found');
+
+    const rows = await this.prisma.journalNavItem.findMany({
+      where: { journalId: j.id, isVisible: true },
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    return {
+      items: rows,
+      footerConfig: j.footerConfig ?? null,
+    };
+  }
+
   @Get('journals/:slug/pages')
   async listJournalPages(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
