@@ -103,8 +103,29 @@ export class JournalNavigationController {
     const journal = await this.ensureJournal(journalId);
     const existingCount = await this.prisma.journalNavItem.count({ where: { journalId } });
     if (existingCount > 0) {
-      throw new BadRequestException('Navigation items already exist for this journal.');
+      throw new BadRequestException('Navigation items already exist for this journal. Use resync-defaults to rebuild.');
     }
+    return this.buildDefaultTree(journal, admin, req);
+  }
+
+  @Post('navigation/resync-defaults')
+  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
+  async resyncDefaults(
+    @Param('journalId', ParseUUIDPipe) journalId: string,
+    @CurrentAdmin() admin: { id: string; email: string },
+    @Req() req: Request,
+  ) {
+    const journal = await this.ensureJournal(journalId);
+    await this.prisma.journalNavItem.deleteMany({ where: { journalId } });
+    return this.buildDefaultTree(journal, admin, req);
+  }
+
+  private async buildDefaultTree(
+    journal: { id: string; slug: string },
+    admin: { id: string; email: string },
+    req: Request,
+  ) {
+    const journalId = journal.id;
 
     const base = `/journals/${journal.slug}`;
 

@@ -169,13 +169,20 @@ export function JournalNavigationBuilder({
     setShowModal(true);
   }
 
-  async function handleSeedDefaults() {
+  async function handleSeedDefaults(resync = false) {
     setSaving(true);
     setError(null);
     setSuccess(null);
     try {
-      await apiRequest(`/admin/journals/${journalId}/navigation/seed-defaults`, { method: 'POST' });
-      setSuccess(`Starter navigation created for ${journalAcronym}. You can now rename, reorder, hide, delete, or add dropdowns.`);
+      const endpoint = resync
+        ? `/admin/journals/${journalId}/navigation/resync-defaults`
+        : `/admin/journals/${journalId}/navigation/seed-defaults`;
+      await apiRequest(endpoint, { method: 'POST' });
+      setSuccess(
+        resync
+          ? `Navigation rebuilt for ${journalAcronym} with subpages nested under About, Author Guidelines, and Policies.`
+          : `Starter navigation created for ${journalAcronym}. You can now rename, reorder, hide, delete, or add dropdowns.`,
+      );
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to initialize navigation');
@@ -312,6 +319,20 @@ export function JournalNavigationBuilder({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {items.length > 0 && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  if (window.confirm(`Rebuild ${journalAcronym}'s navigation tree so subpages nest cleanly under About, Author Guidelines, and Policies? (All page content & records are preserved.)`)) {
+                    void handleSeedDefaults(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Re-sync Hierarchy
+              </button>
+            )}
             <a
               href={`${WEBSITE_URL}/journals/${journalSlug}`}
               target="_blank"

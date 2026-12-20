@@ -89,6 +89,42 @@ export async function JournalSubNav({
       byParent.set(key, list);
     }
 
+    const isPolicyPage = (p: (typeof dynamicPages)[number]) => {
+      const cat = (p.category || '').toUpperCase();
+      const slug = (p.baseSlug || '').toLowerCase();
+      return (
+        cat === 'POLICY' ||
+        cat === 'ETHICS' ||
+        cat.includes('POLICY') ||
+        cat.includes('ETHIC') ||
+        slug.includes('policy') ||
+        slug.includes('ethics') ||
+        slug.includes('plagiarism') ||
+        slug.includes('peer-review') ||
+        slug.includes('retraction') ||
+        slug.includes('conflict-of-interest') ||
+        slug.includes('complaints-and-appeals') ||
+        slug.includes('research-integrity') ||
+        slug.includes('research-misconduct') ||
+        slug.includes('data-availability') ||
+        slug.includes('authorship') ||
+        slug.includes('informed-consent') ||
+        slug.includes('copyright') ||
+        slug.includes('open-access') ||
+        slug.includes('ai-use')
+      );
+    };
+
+    const autoPolicyChildren: JournalNavLink[] = dedupeLinks(
+      dynamicPages
+        .filter((p) => p.isVisibleInNav && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) && isPolicyPage(p))
+        .map((p) => ({
+          key: `auto-policy-${p.baseSlug}`,
+          label: p.title,
+          href: `${base}/policies/${p.baseSlug}`,
+        })),
+    );
+
     const buildTree = (parentId: string | null, depth = 0): JournalNavLink[] => {
       if (depth > 3) return [];
       const list = byParent.get(parentId) ?? [];
@@ -99,7 +135,15 @@ export async function JournalSubNav({
             : it.itemType === 'PAGE' && it.pageSlug
               ? resolvePageHref(it.pageSlug)
               : it.url || '#';
-        const children = buildTree(it.id, depth + 1);
+        let children = buildTree(it.id, depth + 1);
+        // Auto-populate empty "Policies" DROPDOWN items with the journal's published policy/ethics pages
+        if (
+          children.length === 0 &&
+          (it.itemType === 'DROPDOWN' || it.label.toLowerCase() === 'policies') &&
+          (it.label.toLowerCase().includes('polic') || (it.url || '').endsWith('/policies'))
+        ) {
+          children = autoPolicyChildren;
+        }
         return {
           key: it.id,
           label: it.label,
