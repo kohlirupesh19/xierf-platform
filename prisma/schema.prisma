@@ -790,7 +790,7 @@ model JournalPage {
   journalId       String?      @map("journal_id") @db.Uuid
   slug            String       @unique
   title           String
-  category        PageCategory @default(POLICY)
+  category        String       @default("GENERAL")
   summary         String?
   contentHtml     String       @map("content_html")
   seoTitle        String?      @map("seo_title")

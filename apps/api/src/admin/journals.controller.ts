@@ -556,7 +556,7 @@ export class JournalsController {
       slug?: string;
       summary?: string | null;
       contentHtml: string;
-      category?: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+      category?: string;
       isPublished?: boolean;
       isVisibleInNav?: boolean;
       showInFooter?: boolean;
@@ -595,7 +595,7 @@ export class JournalsController {
         journalId: id,
         slug: fullSlug,
         title,
-        category: body.category ?? 'GENERAL',
+        category: body.category?.trim() || 'GENERAL',
         summary: body.summary?.trim() || null,
         contentHtml: sanitizeCmsHtml(body.contentHtml || ''),
         seoTitle: body.seoTitle?.trim() || null,
@@ -717,7 +717,7 @@ export class JournalsController {
       seoTitle?: string | null;
       seoDescription?: string | null;
       canonicalUrl?: string | null;
-      category?: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+      category?: string;
     },
     @CurrentAdmin() admin: { id: string; email: string },
     @Req() req: Request,
@@ -735,7 +735,7 @@ export class JournalsController {
           where: { id: existing.id },
           data: {
             title: body.title,
-            category: body.category ?? existing.category,
+            category: body.category?.trim() || existing.category,
             summary: body.summary ?? null,
             contentHtml: sanitizedHtml,
             isPublished,
@@ -755,7 +755,7 @@ export class JournalsController {
             journalId: id,
             slug: overrideSlug,
             title: body.title,
-            category: body.category ?? base?.category ?? 'POLICY',
+            category: body.category?.trim() || base?.category || 'POLICY',
             summary: body.summary ?? null,
             contentHtml: sanitizedHtml,
             displayOrder: Number.isFinite(body.displayOrder) ? Number(body.displayOrder) : base?.displayOrder ?? 100,

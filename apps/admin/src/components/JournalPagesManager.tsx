@@ -20,7 +20,7 @@ import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
 export interface JournalPageRecord {
   id?: string;
   baseSlug: string;
-  category: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+  category: string;
   title: string;
   summary: string | null;
   contentHtml: string;
@@ -132,11 +132,27 @@ export function JournalPagesManager({
     ];
   }, [pages, selectedPage?.baseSlug]);
 
+  const categorySuggestions = useMemo(() => {
+    const defaults = [
+      'About',
+      'Policy',
+      'Ethics',
+      'Author Guidelines',
+      'Editorial',
+      'Special Issues',
+      'Research',
+      'Announcements',
+      'General',
+    ];
+    const existing = pages.map((p) => p.category?.trim()).filter((c): c is string => Boolean(c));
+    return Array.from(new Set([...defaults, ...existing]));
+  }, [pages]);
+
   const [draft, setDraft] = useState<{
     title: string;
     summary: string;
     contentHtml: string;
-    category: 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL';
+    category: string;
     isPublished: boolean;
     isVisibleInNav: boolean;
     showInFooter: boolean;
@@ -167,7 +183,7 @@ export function JournalPagesManager({
     slug: '',
     summary: '',
     contentHtml: '<p></p>',
-    category: 'GENERAL' as 'ABOUT' | 'ETHICS' | 'AUTHOR' | 'POLICY' | 'GENERAL',
+    category: 'General',
     navigationGroup: 'main',
     isPublished: true,
     isVisibleInNav: true,
@@ -290,7 +306,7 @@ export function JournalPagesManager({
         slug: '',
         summary: '',
         contentHtml: '<p></p>',
-        category: 'GENERAL',
+        category: 'General',
         navigationGroup: 'main',
         isPublished: true,
         isVisibleInNav: true,
@@ -403,6 +419,12 @@ export function JournalPagesManager({
 
   return (
     <div className="space-y-4">
+      <datalist id="journal-page-categories">
+        {categorySuggestions.map((cat) => (
+          <option key={cat} value={cat} />
+        ))}
+      </datalist>
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-white p-3.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -622,18 +644,14 @@ export function JournalPagesManager({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold">Category</label>
-                <select
+                <label className="block text-xs font-semibold">Category (type any custom category)</label>
+                <input
+                  list="journal-page-categories"
                   value={draft.category}
-                  onChange={(e) => updateDraft('category', e.target.value as typeof draft.category)}
+                  onChange={(e) => updateDraft('category', e.target.value)}
+                  placeholder="e.g. Research Highlights, Ethics, Indexing…"
                   className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
-                >
-                  <option value="ABOUT">About</option>
-                  <option value="POLICY">Policy</option>
-                  <option value="ETHICS">Ethics</option>
-                  <option value="AUTHOR">Author Guidelines</option>
-                  <option value="GENERAL">General / Custom</option>
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold">Navbar Placement / Parent Dropdown</label>
@@ -766,14 +784,14 @@ export function JournalPagesManager({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold">Category</label>
-                <select value={newPage.category} onChange={(e) => setNewPage((prev) => ({ ...prev, category: e.target.value as typeof prev.category }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs">
-                  <option value="GENERAL">General / Custom</option>
-                  <option value="POLICY">Policy</option>
-                  <option value="ETHICS">Ethics</option>
-                  <option value="AUTHOR">Author Guidelines</option>
-                  <option value="ABOUT">About</option>
-                </select>
+                <label className="block text-xs font-semibold">Category (type your own or pick)</label>
+                <input
+                  list="journal-page-categories"
+                  value={newPage.category}
+                  onChange={(e) => setNewPage((prev) => ({ ...prev, category: e.target.value }))}
+                  placeholder="e.g. Research Highlights, Awards, Indexing…"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold">Navbar Placement / Parent Dropdown</label>
