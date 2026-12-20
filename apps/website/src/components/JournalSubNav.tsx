@@ -127,12 +127,38 @@ export async function JournalSubNav({
         : `${base}/policies/${p.baseSlug}`;
 
     const dropdownChildrenMap = new Map<string, JournalNavLink[]>();
+    const pushChild = (parentKey: string, item: JournalNavLink) => {
+      const list = dropdownChildrenMap.get(parentKey) ?? [];
+      list.push(item);
+      dropdownChildrenMap.set(parentKey, list);
+    };
+
+    const isPolicyPage = (p: (typeof visiblePages)[number]) => {
+      const cat = (p.category || '').toUpperCase();
+      return (
+        cat === 'POLICY' ||
+        cat === 'ETHICS' ||
+        cat.includes('POLICY') ||
+        cat.includes('ETHIC') ||
+        p.baseSlug.includes('policy') ||
+        p.baseSlug.includes('ethics')
+      );
+    };
+
+    // Route subpages strictly under their parent main page dropdowns — Policies gets ONLY policy/ethics pages!
     for (const p of visiblePages) {
+      if (BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase())) continue;
+
       if (p.navigationGroup.startsWith('dropdown:')) {
         const parentKey = p.navigationGroup.slice('dropdown:'.length);
-        const list = dropdownChildrenMap.get(parentKey) ?? [];
-        list.push({ key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
-        dropdownChildrenMap.set(parentKey, list);
+        pushChild(parentKey, { key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
+      } else if (isPolicyPage(p)) {
+        // handled in policyItems below
+      } else if ((p.category || '').toUpperCase().includes('AUTHOR') || p.baseSlug.includes('manuscript') || p.baseSlug.includes('workflow')) {
+        pushChild('author-guidelines', { key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
+      } else if (p.navigationGroup !== 'main') {
+        // Non-policy general/about/custom pages sit as subpages inside About dropdown instead of creating a separate tab
+        pushChild('about', { key: `child-${p.baseSlug}`, label: p.title, href: pageHref(p) });
       }
     }
 
@@ -160,14 +186,10 @@ export async function JournalSubNav({
 
     combinedCoreItems = dedupeLinks([...coreItems, ...mainNavCustomTabs]);
 
+    // Policies dropdown contains ONLY genuine policy/ethics pages
     policyItems = dedupeLinks(
       visiblePages
-        .filter(
-          (p) =>
-            !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) &&
-            (p.navigationGroup === 'policies' ||
-              (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS'))),
-        )
+        .filter((p) => !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) && isPolicyPage(p))
         .map((p) => ({
           key: `policy-${p.baseSlug}`,
           label: p.title,
@@ -175,15 +197,8 @@ export async function JournalSubNav({
         })),
     );
 
-    moreItems = dedupeLinks(
-      visiblePages
-        .filter((p) => p.navigationGroup === 'more' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
-        .map((p) => ({
-          key: `more-${p.baseSlug}`,
-          label: p.title,
-          href: pageHref(p),
-        })),
-    );
+    // No separate "More" dropdown — non-policy pages are attached cleanly as subpages under main page dropdowns
+    moreItems = [];
   }
 
   return (

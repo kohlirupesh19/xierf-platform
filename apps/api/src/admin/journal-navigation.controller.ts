@@ -107,35 +107,117 @@ export class JournalNavigationController {
     }
 
     const base = `/journals/${journal.slug}`;
-    const defaults: Array<{ label: string; itemType: string; url: string | null; displayOrder: number }> = [
-      { label: 'Journal Home', itemType: 'HOME', url: base, displayOrder: 10 },
-      { label: 'About', itemType: 'SYSTEM_ROUTE', url: `${base}/about`, displayOrder: 20 },
-      { label: 'Aims & Scope', itemType: 'SYSTEM_ROUTE', url: `${base}/aim-and-scope`, displayOrder: 30 },
-      { label: 'Editorial Board', itemType: 'SYSTEM_ROUTE', url: `${base}/editorial-board`, displayOrder: 40 },
-      { label: 'Current Issue', itemType: 'SYSTEM_ROUTE', url: `${base}/current-issue`, displayOrder: 50 },
-      { label: 'Archives', itemType: 'SYSTEM_ROUTE', url: `${base}/archives`, displayOrder: 60 },
-      { label: 'Articles', itemType: 'SYSTEM_ROUTE', url: `${base}/articles`, displayOrder: 70 },
-      { label: 'Author Guidelines', itemType: 'SYSTEM_ROUTE', url: `${base}/author-guidelines`, displayOrder: 80 },
-      { label: 'Policies', itemType: 'DROPDOWN', url: `${base}/policies`, displayOrder: 90 },
-      { label: 'APC', itemType: 'SYSTEM_ROUTE', url: `${base}/apc`, displayOrder: 100 },
-      { label: 'Contact', itemType: 'SYSTEM_ROUTE', url: `${base}/contact`, displayOrder: 110 },
-    ];
 
-    const created = await this.prisma.$transaction(
-      defaults.map((d) =>
-        this.prisma.journalNavItem.create({
-          data: {
-            journalId,
-            label: d.label,
-            itemType: d.itemType,
-            url: d.url,
-            displayOrder: d.displayOrder,
-            isVisible: true,
-            openInNewTab: false,
-          },
-        }),
-      ),
-    );
+    // Fetch existing pages for this journal (templates + overrides + custom) so subpages attach under main dropdowns
+    const [globalPages, journalRows] = await Promise.all([
+      this.prisma.journalPage.findMany({ where: { journalId: null, isPublished: true }, orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }] }),
+      this.prisma.journalPage.findMany({ where: { journalId, isPublished: true }, orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }] }),
+    ]);
+
+    const prefix = `${journal.slug}__`;
+    const mergedPages = new Map<string, { slug: string; title: string; category: string; isCustom: boolean }>();
+    for (const gp of globalPages) {
+      mergedPages.set(gp.slug, { slug: gp.slug, title: gp.title, category: gp.category, isCustom: false });
+    }
+    for (const jr of journalRows) {
+      const baseSlug = jr.slug.startsWith(prefix) ? jr.slug.slice(prefix.length) : jr.slug;
+      mergedPages.set(baseSlug, { slug: baseSlug, title: jr.title, category: jr.category, isCustom: jr.isCustom });
+    }
+
+    const isPolicyPage = (p: { slug: string; category: string }) => {
+      const cat = (p.category || '').toUpperCase();
+      return cat === 'POLICY' || cat === 'ETHICS' || cat.includes('POLICY') || cat.includes('ETHIC') || p.slug.includes('policy') || p.slug.includes('ethics');
+    };
+
+    const BUILT_IN_SKIP = new Set([
+      'about-the-journal',
+      'about',
+      'aim-and-scope',
+      'aims-and-scope',
+      'editorial-board',
+      'current-issue',
+      'archives',
+      'articles',
+      'author-guidelines',
+      'apc',
+      'contact',
+      'submission',
+    ]);
+
+    // 1. Create top-level main navbar items
+    const home = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Journal Home', itemType: 'HOME', url: base, displayOrder: 10, isVisible: true },
+    });
+    const about = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'About', itemType: 'SYSTEM_ROUTE', url: `${base}/about`, displayOrder: 20, isVisible: true },
+    });
+    const aims = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Aims & Scope', itemType: 'SYSTEM_ROUTE', url: `${base}/aim-and-scope`, displayOrder: 30, isVisible: true },
+    });
+    const board = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Editorial Board', itemType: 'SYSTEM_ROUTE', url: `${base}/editorial-board`, displayOrder: 40, isVisible: true },
+    });
+    const current = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Current Issue', itemType: 'SYSTEM_ROUTE', url: `${base}/current-issue`, displayOrder: 50, isVisible: true },
+    });
+    const archives = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Archives', itemType: 'SYSTEM_ROUTE', url: `${base}/archives`, displayOrder: 60, isVisible: true },
+    });
+    const articles = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Articles', itemType: 'SYSTEM_ROUTE', url: `${base}/articles`, displayOrder: 70, isVisible: true },
+    });
+    const authors = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Author Guidelines', itemType: 'SYSTEM_ROUTE', url: `${base}/author-guidelines`, displayOrder: 80, isVisible: true },
+    });
+    const policies = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Policies', itemType: 'DROPDOWN', url: `${base}/policies`, displayOrder: 90, isVisible: true },
+    });
+    const apc = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'APC', itemType: 'SYSTEM_ROUTE', url: `${base}/apc`, displayOrder: 100, isVisible: true },
+    });
+    const contact = await this.prisma.journalNavItem.create({
+      data: { journalId, label: 'Contact', itemType: 'SYSTEM_ROUTE', url: `${base}/contact`, displayOrder: 110, isVisible: true },
+    });
+
+    const created = [home, about, aims, board, current, archives, articles, authors, policies, apc, contact];
+
+    // 2. Attach subpages under their proper main page dropdowns (NO separate top-level pages; Policies contains ONLY policy/ethics pages)
+    let aboutOrder = 10;
+    let authorOrder = 10;
+    let policyOrder = 10;
+
+    for (const p of mergedPages.values()) {
+      if (BUILT_IN_SKIP.has(p.slug.toLowerCase())) continue;
+
+      let parentId: string;
+      let order: number;
+      if (isPolicyPage(p)) {
+        parentId = policies.id;
+        order = policyOrder;
+        policyOrder += 10;
+      } else if ((p.category || '').toUpperCase().includes('AUTHOR') || p.slug.includes('manuscript') || p.slug.includes('workflow') || p.slug.includes('submission')) {
+        parentId = authors.id;
+        order = authorOrder;
+        authorOrder += 10;
+      } else {
+        parentId = about.id;
+        order = aboutOrder;
+        aboutOrder += 10;
+      }
+
+      const child = await this.prisma.journalNavItem.create({
+        data: {
+          journalId,
+          label: p.title,
+          itemType: 'PAGE',
+          pageSlug: p.slug,
+          parentId,
+          displayOrder: order,
+          isVisible: true,
+        },
+      });
+      created.push(child);
+    }
 
     await this.audit.log({
       actorId: admin.id,
