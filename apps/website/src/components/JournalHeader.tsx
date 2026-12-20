@@ -242,7 +242,7 @@ export function JournalHeader({
           </div>
         </div>
 
-        {/* Desktop Primary Navigation: HOME | ABOUT XIERF | JOURNALS | POLICIES | BLOGS | INITIATIVES | CONTACT */}
+        {/* Desktop Primary Navigation: HOME | ABOUT XIERF | JOURNALS | POLICIES | INITIATIVES | CONTACT */}
         <nav aria-label="Primary" className="hidden border-t border-[#F0F0F0] lg:flex lg:items-center lg:justify-between">
           <ul className="flex items-center gap-1 py-1.5">
             <li>
@@ -307,20 +307,6 @@ export function JournalHeader({
                 </li>
               );
             })}
-
-            <li>
-              <Link
-                href="/blogs"
-                aria-current={isNavItemActive('/blogs') ? 'page' : undefined}
-                className={`inline-flex items-center rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
-                  isNavItemActive('/blogs')
-                    ? 'bg-[#050505] font-bold text-[#D8FD34]'
-                    : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
-                }`}
-              >
-                Blogs
-              </Link>
-            </li>
 
             {dropdownGroups.slice(3).map((group) => {
               const isOpen = openMenu === group.id;
@@ -450,7 +436,6 @@ export function JournalHeader({
                 </div>
               );
             })}
-            <Link href="/blogs" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Blogs</Link>
             <Link href="/contact" className="block py-3 font-sans text-sm font-semibold text-[#050505]">Contact</Link>
             <div className="py-4">
               <Link href="/journals" className="atomato-btn-primary w-full">
