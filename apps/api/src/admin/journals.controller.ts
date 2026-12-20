@@ -228,7 +228,17 @@ export class JournalsController {
     });
 
     await this.revalidation.revalidatePaths(
-      ['/', '/journals', `/journals/${existing.slug}`, `/journals/${updated.slug}`],
+      [
+        '/',
+        '/journals',
+        '/journals/compare',
+        `/journals/${existing.slug}`,
+        `/journals/${updated.slug}`,
+        `/journals/${updated.slug}/about`,
+        `/journals/${updated.slug}/apc`,
+        `/journals/${updated.slug}/submission`,
+        '/sitemap.xml',
+      ],
       ['journals', 'publisher'],
       'journal.updated',
     );

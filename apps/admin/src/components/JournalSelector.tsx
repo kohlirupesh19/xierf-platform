@@ -1,14 +1,31 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { Check, ChevronDown, Layers, Search } from 'lucide-react';
 import { useJournal } from './JournalContext';
 
 export function JournalSelector({ compact = false }: { compact?: boolean }) {
   const { journals, selectedJournal, setSelectedJournalSlug } = useJournal();
+  const pathname = usePathname();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+
+  function selectJournal(slug: string | null, id?: string) {
+    setSelectedJournalSlug(slug);
+    setOpen(false);
+    setSearch('');
+    // If currently inside a specific journal workspace (/journals/[id]), switch straight to the chosen journal
+    if (/^\/journals\/[^/]+/.test(pathname) && pathname !== '/journals/new') {
+      if (id) {
+        router.push(`/journals/${id}`);
+      } else {
+        router.push('/journals');
+      }
+    }
+  }
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -61,11 +78,7 @@ export function JournalSelector({ compact = false }: { compact?: boolean }) {
             <div className="max-h-64 overflow-y-auto py-1">
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedJournalSlug(null);
-                  setOpen(false);
-                  setSearch('');
-                }}
+                onClick={() => selectJournal(null)}
                 className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-surface ${
                   !selectedJournal ? 'bg-surface font-semibold text-navy-950' : 'text-ink-muted'
                 }`}
@@ -85,11 +98,7 @@ export function JournalSelector({ compact = false }: { compact?: boolean }) {
                     <button
                       key={j.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedJournalSlug(j.slug);
-                        setOpen(false);
-                        setSearch('');
-                      }}
+                      onClick={() => selectJournal(j.slug, j.id)}
                       className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-surface ${
                         active ? 'bg-surface text-navy-950' : 'text-ink'
                       }`}

@@ -18,7 +18,7 @@ type JournalPageItem = JournalPageRecord;
 export default function EditJournalPage() {
   const { id } = useParams<{ id: string }>();
   const { hasPermission } = useAuth();
-  const { refreshJournals } = useJournal();
+  const { refreshJournals, setSelectedJournalSlug } = useJournal();
   const canPublish = hasPermission(PERMISSIONS.JOURNALS_PUBLISH);
   const [tab, setTab] = useState<'profile' | 'pages' | 'builder' | 'content'>('profile');
   const [form, setForm] = useState<Record<string, any>>({});
@@ -46,6 +46,7 @@ export default function EditJournalPage() {
         apiRequest<{ data: any[] }>(`/admin/issues?journalId=${id}`),
       ]);
       setForm(data);
+      if (data?.slug) setSelectedJournalSlug(data.slug);
       setPages(pageRes.data);
       setHeadings((navRes.data || []).filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label })));
       setVolumes(volRes.data);
@@ -354,6 +355,89 @@ export default function EditJournalPage() {
               <div className="sm:col-span-2"><label className="block text-xs font-semibold">Manuscript Submission Email</label><input type="email" value={form.googleFormUrl || ''} onChange={(e) => set('googleFormUrl', e.target.value)} placeholder="submissions@xierf.org" className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" /></div>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(form.submissionsEnabled)} onChange={(e) => set('submissionsEnabled', e.target.checked)} /> Submissions Enabled</label>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(form.apcFinalized)} onChange={(e) => set('apcFinalized', e.target.checked)} /> APC Finalized</label>
+            </div>
+          </section>
+
+          <section className="rounded border border-border-hairline bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-2">
+              <h2 className="text-sm font-bold text-navy-900">Article Processing Charges (APC)</h2>
+              <label className="flex items-center gap-2 text-xs font-semibold text-navy-900">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.apcFinalized)}
+                  onChange={(e) => set('apcFinalized', e.target.checked)}
+                />
+                APC Finalized (Show publicly)
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold">Submission Fee</label>
+                <input
+                  value={form.apcSubmissionFee || ''}
+                  onChange={(e) => set('apcSubmissionFee', e.target.value)}
+                  placeholder="e.g. 0 / Waived / $50"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">APC Amount</label>
+                <input
+                  value={form.apcAmount || ''}
+                  onChange={(e) => set('apcAmount', e.target.value)}
+                  placeholder="e.g. 0 / 250 / 500"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold">Currency</label>
+                <input
+                  value={form.apcCurrency || ''}
+                  onChange={(e) => set('apcCurrency', e.target.value)}
+                  placeholder="USD / INR / EUR / GBP"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm uppercase"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold">Waiver Policy</label>
+                <textarea
+                  rows={2}
+                  value={form.apcWaiverPolicy || ''}
+                  onChange={(e) => set('apcWaiverPolicy', e.target.value)}
+                  placeholder="Describe fee waiver eligibility and request instructions…"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold">Discount Policy</label>
+                <textarea
+                  rows={2}
+                  value={form.apcDiscountPolicy || ''}
+                  onChange={(e) => set('apcDiscountPolicy', e.target.value)}
+                  placeholder="Optional institutional or early-career discount details…"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold">Refund Policy</label>
+                <textarea
+                  rows={2}
+                  value={form.apcRefundPolicy || ''}
+                  onChange={(e) => set('apcRefundPolicy', e.target.value)}
+                  placeholder="Describe refund conditions…"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold">Payment Instructions</label>
+                <textarea
+                  rows={3}
+                  value={form.apcPaymentInstructions || ''}
+                  onChange={(e) => set('apcPaymentInstructions', e.target.value)}
+                  placeholder="Bank transfer / invoice / payment portal instructions displayed on the public APC page…"
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
           </section>
 
