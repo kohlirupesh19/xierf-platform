@@ -200,10 +200,10 @@ export function JournalHeader({
               className="h-9 w-9 shrink-0 object-contain sm:hidden"
             />
             <div className="min-w-0 sm:hidden">
-              <div className="font-display text-xl font-bold leading-none tracking-[0.12em] text-[#050505]">
+              <div className="truncate font-display text-lg font-bold leading-none tracking-[0.12em] text-[#050505]">
                 XIERF
               </div>
-              <div className="mt-0.5 font-sans text-[9px] font-semibold uppercase tracking-[0.16em] text-[#525252]">
+              <div className="mt-0.5 whitespace-nowrap font-sans text-[8px] font-semibold uppercase tracking-[0.14em] text-[#525252]">
                 Academic Publishing
               </div>
             </div>

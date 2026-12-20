@@ -28,7 +28,31 @@ export async function generateMetadata(): Promise<Metadata> {
       template: '%s | XIERF',
     },
     description:
-      'XIERF (Excellence, Innovation, Education, Research and Future) — published by Xilvora Ink Pvt Ltd. Discover peer-reviewed academic journals, current issues, latest published articles, calls for papers, and scholarly research.',
+      'XIERF (Excellence, Innovation, Education, Research and Future) — an international multi-journal academic publishing platform for peer-reviewed journals, articles, calls for papers, and scholarly research.',
+    keywords: [
+      'XIERF',
+      'academic publishing',
+      'peer-reviewed journals',
+      'open access journals',
+      'scholarly articles',
+      'calls for papers',
+      'special issues',
+      'research platform',
+    ],
+    alternates: {
+      canonical: '/',
+    },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        'max-image-preview': 'large',
+        'max-snippet': -1,
+        'max-video-preview': -1,
+      },
+    },
     icons: {
       icon: [
         { url: '/favicon.ico', sizes: 'any' },
@@ -38,10 +62,17 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     openGraph: {
       type: 'website',
+      url: SITE_URL,
       siteName: 'XIERF — Excellence, Innovation, Education, Research and Future',
       title: 'XIERF — International Academic Publishing Platform',
       description:
-        'Published by Xilvora Ink Pvt Ltd. Advancing peer-reviewed scholarship across technology, engineering, sciences, and society.',
+        'Discover peer-reviewed academic journals, published research articles, calls for papers, and institutional initiatives from XIERF.',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: 'XIERF — International Academic Publishing Platform',
+      description:
+        'Discover peer-reviewed academic journals, published research articles, calls for papers, and institutional initiatives from XIERF.',
     },
   };
 }
@@ -58,10 +89,27 @@ export default async function RootLayout({
 
   const orgJsonLd = {
     '@context': 'https://schema.org',
-    '@type': 'Organization',
-    name: 'XIERF — Excellence, Innovation, Education, Research and Future',
-    url: SITE_URL,
-    logo: `${SITE_URL}/images/branding/xierf-logo.svg`,
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': `${SITE_URL}/#organization`,
+        name: 'XIERF — Excellence, Innovation, Education, Research and Future',
+        url: SITE_URL,
+        logo: `${SITE_URL}/images/branding/xierf-logo.svg`,
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${SITE_URL}/#website`,
+        url: SITE_URL,
+        name: 'XIERF Academic Publishing',
+        publisher: { '@id': `${SITE_URL}/#organization` },
+        potentialAction: {
+          '@type': 'SearchAction',
+          target: `${SITE_URL}/search?q={search_term_string}`,
+          'query-input': 'required name=search_term_string',
+        },
+      },
+    ],
   };
 
   return (

@@ -67,9 +67,9 @@ export default async function XierfHomePage() {
               <span>XIERF &middot; Academic Publishing Platform</span>
             </div>
 
-            <h1 className="font-display text-[32px] font-medium leading-[1.15] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[55.2px] lg:text-[60px] lg:leading-[70px]">
+            <h1 className="font-display text-[32px] font-medium leading-[1.22] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[1.18] lg:text-[60px] lg:leading-[1.16]">
               Advancing{' '}
-              <span className="inline-block rounded-[8px] bg-[#D8FD34] px-2.5">Computation,</span>{' '}
+              <span className="rounded-[8px] bg-[#D8FD34] px-2 py-0.5 box-decoration-clone">Computation,</span>{' '}
               Science, and Knowledge
             </h1>
 

@@ -89,7 +89,8 @@ body {
   outline-offset: 2px;
 }
 
-/* Atomato reusable component classes (Light Theme) */
+/* Atomato reusable component classes (Light Theme) — inside @layer components so Tailwind utilities like hidden/pl-11/p-0 always win */
+@layer components {
 .atomato-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -187,7 +188,7 @@ body {
   background-color: var(--atomato-surface);
   color: var(--atomato-on-surface);
   border-radius: 9999px;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border: 1px solid #D4D4D4;
   font-family: var(--font-sans);
   font-size: 14px;
@@ -197,6 +198,7 @@ body {
   outline: 2px solid #050505;
   outline-offset: 0;
   border-color: #050505;
+}
 }
 
 /* Breadcrumbs with CSS-generated non-DOM separators */
