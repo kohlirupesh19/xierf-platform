@@ -3,6 +3,7 @@ import { Outfit, Space_Grotesk } from 'next/font/google';
 import { getJournalSettings, listPublishedPages, SITE_URL } from '@/lib/api';
 import { JournalHeader } from '@/components/JournalHeader';
 import { JournalFooter } from '@/components/JournalFooter';
+import { MainFooterGate } from '@/components/MainFooterGate';
 import { CookieConsent } from '@/components/CookieConsent';
 import './globals.css';
 
@@ -132,7 +133,9 @@ export default async function RootLayout({
         <main id="main-content" className="flex-1">
           {children}
         </main>
-        <JournalFooter settings={settings} pages={pages} />
+        <MainFooterGate>
+          <JournalFooter settings={settings} pages={pages} />
+        </MainFooterGate>
         <CookieConsent />
       </body>
     </html>

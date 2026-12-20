@@ -5,12 +5,37 @@ import { listJournalPages } from '@/lib/api';
 import { Breadcrumbs } from './Breadcrumbs';
 import { JournalSubNavMenu, type JournalNavLink } from './JournalSubNavMenu';
 
+// All slugs already represented by dedicated built-in tabs so they never duplicate inside dropdowns or main nav
 const BUILT_IN_SLUGS = new Set([
   'about-the-journal',
+  'about',
+  'aim-and-scope',
+  'aims-and-scope',
   'journal-information',
   'editorial-board',
+  'current-issue',
+  'archives',
+  'articles',
   'author-guidelines',
+  'apc',
+  'contact',
+  'submission',
 ]);
+
+function dedupeLinks(items: JournalNavLink[]): JournalNavLink[] {
+  const seenHrefs = new Set<string>();
+  const out: JournalNavLink[] = [];
+  for (const item of items) {
+    const key = item.href.toLowerCase();
+    if (seenHrefs.has(key)) continue;
+    seenHrefs.add(key);
+    out.push({
+      ...item,
+      children: item.children ? dedupeLinks(item.children) : undefined,
+    });
+  }
+  return out;
+}
 
 export async function JournalSubNav({
   journal,
@@ -36,15 +61,21 @@ export async function JournalSubNav({
   const base = `/journals/${journal.slug}`;
   const dynamicPages = await listJournalPages(journal.slug);
 
-  const visiblePages = dynamicPages.filter((p) => p.isVisibleInNav && p.navigationGroup !== 'hidden' && p.navigationGroup !== 'footer');
+  // Deduplicate incoming pages by normalized baseSlug first (keeps first resolved record)
+  const seenPageSlugs = new Set<string>();
+  const visiblePages = dynamicPages.filter((p) => {
+    const norm = p.baseSlug.toLowerCase().trim();
+    if (seenPageSlugs.has(norm)) return false;
+    seenPageSlugs.add(norm);
+    return p.isVisibleInNav && p.navigationGroup !== 'hidden' && p.navigationGroup !== 'footer';
+  });
 
-  // Helper to resolve href for a dynamic page
   const pageHref = (p: (typeof visiblePages)[number]) =>
     p.isCustom || p.navigationGroup === 'main' || p.navigationGroup.startsWith('dropdown:')
       ? `${base}/${p.baseSlug}`
       : `${base}/policies/${p.baseSlug}`;
 
-  // Group any pages assigned to `dropdown:<parentKey>`
+  // Group pages assigned to `dropdown:<parentKey>`
   const dropdownChildrenMap = new Map<string, JournalNavLink[]>();
   for (const p of visiblePages) {
     if (p.navigationGroup.startsWith('dropdown:')) {
@@ -69,9 +100,9 @@ export async function JournalSubNav({
     { key: 'contact', label: 'Contact', href: `${base}/contact`, children: dropdownChildrenMap.get('contact') },
   ];
 
-  // Top-level custom / template pages explicitly placed on the Main Navbar (`navigationGroup === 'main'`)
+  // Top-level custom pages explicitly placed on Main Navbar
   const mainNavCustomTabs: JournalNavLink[] = visiblePages
-    .filter((p) => p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug))
+    .filter((p) => p.navigationGroup === 'main' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
     .map((p) => ({
       key: `main-${p.baseSlug}`,
       label: p.title,
@@ -79,29 +110,34 @@ export async function JournalSubNav({
       children: dropdownChildrenMap.get(p.baseSlug),
     }));
 
-  const combinedCoreItems = [...coreItems, ...mainNavCustomTabs];
+  const combinedCoreItems = dedupeLinks([...coreItems, ...mainNavCustomTabs]);
 
-  // Dynamic Policies Dropdown (`navigationGroup === 'policies'`)
-  const policyItems: JournalNavLink[] = visiblePages
-    .filter(
-      (p) =>
-        p.navigationGroup === 'policies' ||
-        (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS')),
-    )
-    .map((p) => ({
-      key: `policy-${p.baseSlug}`,
-      label: p.title,
-      href: `${base}/policies/${p.baseSlug}`,
-    }));
+  // Dynamic Policies Dropdown (excludes built-in core slugs so About/Editorial Board/Author Guidelines never duplicate!)
+  const policyItems = dedupeLinks(
+    visiblePages
+      .filter(
+        (p) =>
+          !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()) &&
+          (p.navigationGroup === 'policies' ||
+            (!p.navigationGroup && (p.category === 'POLICY' || p.category === 'ETHICS'))),
+      )
+      .map((p) => ({
+        key: `policy-${p.baseSlug}`,
+        label: p.title,
+        href: `${base}/policies/${p.baseSlug}`,
+      })),
+  );
 
-  // Dynamic More Dropdown (`navigationGroup === 'more'`)
-  const moreItems: JournalNavLink[] = visiblePages
-    .filter((p) => p.navigationGroup === 'more')
-    .map((p) => ({
-      key: `more-${p.baseSlug}`,
-      label: p.title,
-      href: pageHref(p),
-    }));
+  // Dynamic More Dropdown
+  const moreItems = dedupeLinks(
+    visiblePages
+      .filter((p) => p.navigationGroup === 'more' && !BUILT_IN_SLUGS.has(p.baseSlug.toLowerCase()))
+      .map((p) => ({
+        key: `more-${p.baseSlug}`,
+        label: p.title,
+        href: pageHref(p),
+      })),
+  );
 
   return (
     <div className="border-b border-border-hairline bg-surface">

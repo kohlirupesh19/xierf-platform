@@ -106,6 +106,7 @@ export function JournalHeader({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const isJournalSite = /^\/journals\/[^/]+/.test(pathname) && pathname !== '/journals/compare';
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState<string | null>(null);
@@ -166,6 +167,36 @@ export function JournalHeader({
     const q = searchQuery.trim();
     setSearchOpen(false);
     router.push(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
+  }
+
+  // On individual journal websites (/journals/[slug]/*), render only a minimal return bar
+  // so the journal's own header and navigation never collide with the main XIERF navbar.
+  if (isJournalSite) {
+    return (
+      <div className="border-b border-[#E5E5E5] bg-[#050505] text-white">
+        <div className="mx-auto flex h-10 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <Link
+            href="/journals"
+            className="inline-flex items-center gap-2 font-sans text-xs font-semibold text-[#D8FD34] hover:underline"
+          >
+            <img
+              src="/images/branding/xierf-emblem.svg"
+              alt="XIERF"
+              width={20}
+              height={20}
+              className="h-4 w-4 object-contain"
+            />
+            <span>&larr; All XIERF Journals</span>
+          </Link>
+          <Link
+            href="/"
+            className="font-sans text-[11px] font-medium text-[#D4D4D4] hover:text-white hover:underline"
+          >
+            XIERF Home
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
