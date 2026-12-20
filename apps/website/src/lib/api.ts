@@ -36,7 +36,7 @@ export const DEFAULT_JOURNAL_SETTINGS: JournalSettingsPublic = {
   googleFormUrl: null,
   issnPrint: null,
   issnOnline: null,
-  publisherName: null,
+  publisherName: 'Xilvora Ink Pvt Ltd',
   indexingInfo: null,
   publicationFrequency: JOURNAL_IDENTITY.frequency,
   language: JOURNAL_IDENTITY.language,

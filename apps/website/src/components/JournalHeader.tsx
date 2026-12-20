@@ -154,9 +154,10 @@ export function JournalHeader({
               XIERF
             </span>
             <span className="text-[#525252]" aria-hidden="true">|</span>
-            <span>Academic Publishing Platform</span>
+            <span className="hidden md:inline">Excellence, Innovation, Education, Research and Future</span>
+            <span className="md:hidden">Academic Publishing</span>
             <span className="hidden text-[#525252] sm:inline" aria-hidden="true">|</span>
-            <span className="hidden sm:inline">Multi-Journal Scholarly Publisher</span>
+            <span className="hidden sm:inline">Published by <strong className="font-semibold text-[#FFFFFF]">Xilvora Ink Pvt Ltd</strong></span>
           </div>
           <div className="flex items-center gap-4">
             <Link href="/journals/compare" className="hidden text-[#D4D4D4] transition-colors hover:text-[#D8FD34] sm:inline">

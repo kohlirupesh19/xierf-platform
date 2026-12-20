@@ -25,7 +25,7 @@ export default async function JournalInformationPage() {
     { label: 'Default License', value: settings.licenseName },
     { label: 'ISSN (Online)', value: settings.issnOnline || 'Pending official registration' },
     { label: 'ISSN (Print)', value: settings.issnPrint || 'Not assigned / online-only' },
-    { label: 'Publisher', value: settings.publisherName || 'To be announced' },
+    { label: 'Publisher', value: settings.publisherName || 'Xilvora Ink Pvt Ltd' },
     {
       label: 'Indexing Status',
       value:

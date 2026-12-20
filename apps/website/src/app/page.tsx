@@ -62,7 +62,7 @@ export default async function XierfHomePage() {
           <div className="space-y-6 lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#050505]/15 bg-[#F6F6F6] px-4 py-1.5 font-sans text-[12px] font-medium uppercase tracking-[0.04em] text-[#050505]">
               <span className="h-2 w-2 rounded-full bg-[#D8FD34] ring-1 ring-[#050505]" aria-hidden="true" />
-              <span>XIERF &middot; Academic Publishing Platform</span>
+              <span>XIERF &middot; Published by Xilvora Ink Pvt Ltd</span>
             </div>
 
             <h1 className="font-display text-[40px] font-medium leading-[1.1] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[55.2px] lg:text-[60px] lg:leading-[70px]">
@@ -70,6 +70,10 @@ export default async function XierfHomePage() {
               <span className="inline-block rounded-[8px] bg-[#D8FD34] px-2.5">Computation,</span>{' '}
               Science, and Knowledge
             </h1>
+
+            <p className="font-sans text-[13px] font-semibold tracking-[0.02em] text-[#525252]">
+              <span className="text-[#050505]">XIERF</span> — Excellence, Innovation, Education, Research and Future
+            </p>
 
             <p className="max-w-xl font-body text-[18px] leading-[28px] text-[#404040]">
               {publisher?.tagline ||
@@ -184,6 +188,32 @@ export default async function XierfHomePage() {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* XIERF Identity Strip */}
+      <section aria-label="XIERF Identity" className="border-b border-[#E5E5E5] bg-[#F7F7F7]">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-5 sm:px-6 md:flex-row md:items-center lg:px-8">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-sans text-[13px] text-[#404040]">
+            {[
+              { letter: 'X', word: 'Excellence' },
+              { letter: 'I', word: 'Innovation' },
+              { letter: 'E', word: 'Education' },
+              { letter: 'R', word: 'Research' },
+              { letter: 'F', word: 'Future' },
+            ].map((item) => (
+              <span key={item.letter} className="inline-flex items-center gap-1.5">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[#050505] font-display text-[12px] font-bold text-[#D8FD34]">
+                  {item.letter}
+                </span>
+                <span className="font-medium text-[#050505]">{item.word}</span>
+              </span>
+            ))}
+          </div>
+          <p className="font-sans text-[12px] font-medium text-[#525252]">
+            Publisher:{' '}
+            <strong className="font-semibold text-[#050505]">Xilvora Ink Pvt Ltd</strong>
+          </p>
         </div>
       </section>
 

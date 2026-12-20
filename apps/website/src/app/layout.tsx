@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
       template: '%s | XIERF',
     },
     description:
-      'Discover peer-reviewed academic journals, current issues, latest published articles, calls for papers, and scholarly research on XIERF.',
+      'XIERF (Excellence, Innovation, Education, Research and Future) — published by Xilvora Ink Pvt Ltd. Discover peer-reviewed academic journals, current issues, latest published articles, calls for papers, and scholarly research.',
     icons: {
       icon: [
         { url: '/favicon.ico', sizes: 'any' },
@@ -38,10 +38,10 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     openGraph: {
       type: 'website',
-      siteName: 'XIERF Academic Publishing',
+      siteName: 'XIERF — Excellence, Innovation, Education, Research and Future',
       title: 'XIERF — International Academic Publishing Platform',
       description:
-        'Advancing peer-reviewed scholarship across technology, engineering, sciences, and society.',
+        'Published by Xilvora Ink Pvt Ltd. Advancing peer-reviewed scholarship across technology, engineering, sciences, and society.',
     },
   };
 }

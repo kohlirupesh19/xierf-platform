@@ -37,10 +37,12 @@ export function JournalFooter({
               />
             </Link>
             <p className="max-w-md font-body text-[14px] leading-[21px] text-[#525252]">
-              XIERF is an international multi-journal academic publishing platform supporting peer-reviewed scholarly journals, structured metadata, and transparent editorial standards.
+              <strong className="font-semibold text-[#050505]">XIERF</strong> — Excellence, Innovation, Education, Research and Future. An international multi-journal academic publishing platform supporting peer-reviewed scholarly journals, structured metadata, and transparent editorial standards.
             </p>
             <div className="space-y-1 pt-1 font-sans text-[12px] text-[#525252]">
-              <p>Multi-Journal Scholarly Publishing Platform</p>
+              <p>
+                Publisher: <strong className="font-semibold text-[#050505]">Xilvora Ink Pvt Ltd</strong>
+              </p>
               {(settings.editorialEmail || settings.journalEmail) && (
                 <p>
                   Editorial Office:{' '}
@@ -116,7 +118,7 @@ export function JournalFooter({
         {/* Bottom Legal & License Row */}
         <div className="flex flex-col items-start justify-between gap-4 pt-6 font-sans text-[12px] text-[#525252] sm:flex-row sm:items-center">
           <p>
-            &copy; {year} XIERF Academic Publishing. Individual journal policies and licenses apply per journal.
+            &copy; {year} XIERF (Excellence, Innovation, Education, Research and Future) &middot; Published by Xilvora Ink Pvt Ltd. Individual journal policies and licenses apply per journal.
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             {policyFooterPages.length > 0 ? (
