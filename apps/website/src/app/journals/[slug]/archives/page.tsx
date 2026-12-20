@@ -4,7 +4,7 @@ import { formatDate, getJournalIssues, getPublicJournal } from '@/lib/api';
 import { JournalSubNav } from '@/components/JournalSubNav';
 import { IssueCover } from '@/components/IssueCover';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalArchivesPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

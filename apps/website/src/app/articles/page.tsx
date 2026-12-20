@@ -4,7 +4,7 @@ import { listPublishedArticles } from '@/lib/api';
 import { ArticleListItem } from '@/components/ArticleListItem';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Latest Articles',

@@ -4,7 +4,7 @@ import { formatDate, getJournalSettings, listPublishedIssues } from '@/lib/api';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IssueCover } from '@/components/IssueCover';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Issue Archives',

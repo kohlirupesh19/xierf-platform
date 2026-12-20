@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { getPublicJournal } from '@/lib/api';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalContactPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

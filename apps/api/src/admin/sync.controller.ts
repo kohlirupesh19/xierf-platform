@@ -53,6 +53,10 @@ export class SyncController {
     const ok = await this.revalidation.revalidatePaths(
       [
         '/',
+        '/journals',
+        '/journals/compare',
+        '/calls-for-papers',
+        '/news',
         '/about',
         '/aim-and-scope',
         '/journal-information',
@@ -66,10 +70,8 @@ export class SyncController {
         '/submission',
         '/apc',
         '/contact',
-        '/sitemap.xml',
-        '/rss.xml',
       ],
-      ['journal-settings', 'issues', 'articles', 'editorial', 'pages', 'announcements'],
+      ['publisher', 'journals', 'calls', 'special-issues', 'journal-settings', 'issues', 'articles', 'editorial', 'pages', 'announcements'],
       'sync.manual_full',
     );
     await this.audit.log({

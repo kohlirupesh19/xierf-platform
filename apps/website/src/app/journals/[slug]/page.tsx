@@ -12,7 +12,7 @@ import { JournalSubNav } from '@/components/JournalSubNav';
 import { IssueCover } from '@/components/IssueCover';
 import { ArticleListItem } from '@/components/ArticleListItem';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

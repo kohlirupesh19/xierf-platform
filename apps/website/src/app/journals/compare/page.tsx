@@ -3,7 +3,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JournalCompareClient } from '@/components/JournalCompareClient';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Compare Journals',

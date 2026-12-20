@@ -3,7 +3,7 @@ import { getJournalArticles, getPublicJournal } from '@/lib/api';
 import { JournalSubNav } from '@/components/JournalSubNav';
 import { ArticleListItem } from '@/components/ArticleListItem';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalArticlesPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

@@ -5,7 +5,7 @@ import { getJournalBoard, getPublicJournal } from '@/lib/api';
 import { JournalSubNav } from '@/components/JournalSubNav';
 import { EditorialProfileImage } from '@/components/EditorialProfileImage';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalEditorialBoardPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;

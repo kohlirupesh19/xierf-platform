@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { getArticleBySlug, getJournalSettings, SITE_URL } from '@/lib/api';
 import { ArticleDetailView } from '@/components/ArticleDetailView';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({
   params,

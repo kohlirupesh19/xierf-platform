@@ -37,9 +37,17 @@ export async function POST(req: NextRequest) {
     revalidatePath('/', 'layout');
     revalidatePath('/news');
     revalidatePath('/journals');
+    revalidatePath('/journals/compare');
     revalidatePath('/calls-for-papers');
     revalidatePath('/special-issues');
     revalidatePath('/articles');
+    revalidatePath('/current-issue');
+    revalidatePath('/archives');
+    revalidatePath('/editorial-team');
+    revalidatePath('/about');
+    revalidatePath('/aim-and-scope');
+    revalidatePath('/submission');
+    revalidatePath('/contact');
     revalidateTag('publisher');
     revalidateTag('journals');
     revalidateTag('calls');

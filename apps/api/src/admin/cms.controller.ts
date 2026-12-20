@@ -157,7 +157,7 @@ export class EditorialBoardController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { journalSlug: journal.slug, memberName: member.fullName, role: saved.role },
     });
-    void this.revalidation.revalidatePaths(
+    await this.revalidation.revalidatePaths(
       [`/journals/${journal.slug}`, `/journals/${journal.slug}/editorial-board`, '/editorial-team'],
       ['editorial', 'journals'],
       'editorial_member.updated',
@@ -184,7 +184,7 @@ export class EditorialBoardController {
       metadata: { journalId, memberId },
     });
     if (journal) {
-      void this.revalidation.revalidatePaths(
+      await this.revalidation.revalidatePaths(
         [`/journals/${journal.slug}`, `/journals/${journal.slug}/editorial-board`],
         ['editorial', 'journals'],
         'editorial_member.updated',
@@ -211,7 +211,7 @@ export class EditorialBoardController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { fullName: created.fullName, role: created.role },
     });
-    void this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
+    await this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
     return created;
   }
 
@@ -238,7 +238,7 @@ export class EditorialBoardController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
     });
-    void this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
+    await this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
     return { reordered: true };
   }
 
@@ -261,7 +261,7 @@ export class EditorialBoardController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { fields: Object.keys(body) },
     });
-    void this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
+    await this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
     return updated;
   }
 
@@ -281,7 +281,7 @@ export class EditorialBoardController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
     });
-    void this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
+    await this.revalidation.revalidatePaths(['/', '/editorial-team'], ['editorial'], 'editorial_member.updated');
     return { deleted: true };
   }
 }
@@ -354,7 +354,7 @@ export class PagesController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { slug: created.slug },
     });
-    void this.revalidation.revalidatePaths([
+    await this.revalidation.revalidatePaths([
       '/',
       '/about',
       '/author-guidelines',
@@ -401,7 +401,7 @@ export class PagesController {
       `/policies/${existing.slug}`,
       `/policies/${updated.slug}`,
     ]);
-    void this.revalidation.revalidatePaths(Array.from(paths));
+    await this.revalidation.revalidatePaths(Array.from(paths));
     return updated;
   }
 
@@ -424,7 +424,7 @@ export class PagesController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { slug: page.slug },
     });
-    void this.revalidation.revalidatePaths([
+    await this.revalidation.revalidatePaths([
       '/',
       '/about',
       '/author-guidelines',
@@ -611,7 +611,7 @@ export class SettingsController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { updatedFields: Object.keys(body) },
     });
-    void this.revalidation.revalidatePaths([
+    await this.revalidation.revalidatePaths([
       '/',
       '/about',
       '/aim-and-scope',

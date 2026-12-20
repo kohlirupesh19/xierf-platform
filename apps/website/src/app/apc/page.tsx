@@ -1,7 +1,7 @@
 import { getJournalSettings, listPublishedPages } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Article Processing Charges',

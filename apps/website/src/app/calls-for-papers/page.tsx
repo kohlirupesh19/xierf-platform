@@ -3,7 +3,7 @@ import { Calendar, ExternalLink, Megaphone } from 'lucide-react';
 import { formatDate, listCallsForPapers } from '@/lib/api';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Calls for Papers',

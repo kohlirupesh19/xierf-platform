@@ -6,7 +6,7 @@ import { getJournalSettings, listPublishedPages } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 import { ResearchDomainImage } from '@/components/ResearchDomainImage';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Aim and Scope',

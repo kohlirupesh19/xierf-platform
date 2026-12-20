@@ -572,8 +572,8 @@ export class ArticlesController {
     });
 
     if (existing.status === 'PUBLISHED') {
-      void this.revalidation.revalidatePaths(
-        ['/', '/articles', '/search', '/current-issue', '/archives', '/rss.xml', `/article/${updated.slug}`],
+      await this.revalidation.revalidatePaths(
+        ['/', '/articles', '/search', '/current-issue', '/archives', `/article/${updated.slug}`],
         ['articles', 'issues'],
         isReplacingPdf ? 'article.pdf.updated' : 'article.updated',
       );
@@ -626,8 +626,8 @@ export class ArticlesController {
       userAgent: req.headers['user-agent'] ?? null,
     });
 
-    void this.revalidation.revalidatePaths(
-      ['/', '/articles', '/search', '/sitemap.xml', '/rss.xml', `/article/${updated.slug}`],
+    await this.revalidation.revalidatePaths(
+      ['/', '/articles', '/search', `/article/${updated.slug}`],
       ['articles', 'issues'],
       'article.published',
     );
@@ -654,8 +654,8 @@ export class ArticlesController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
     });
-    void this.revalidation.revalidatePaths(
-      ['/', '/articles', '/search', '/sitemap.xml', '/rss.xml', `/article/${updated.slug}`],
+    await this.revalidation.revalidatePaths(
+      ['/', '/articles', '/search', `/article/${updated.slug}`],
       ['articles', 'issues'],
       'article.unpublished',
     );
@@ -682,7 +682,7 @@ export class ArticlesController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
     });
-    void this.revalidation.revalidatePaths(['/', '/articles', `/article/${updated.slug}`]);
+    await this.revalidation.revalidatePaths(['/', '/articles', `/article/${updated.slug}`]);
     return updated;
   }
 }

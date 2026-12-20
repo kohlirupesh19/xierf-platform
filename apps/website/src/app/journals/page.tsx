@@ -4,7 +4,7 @@ import { listPublicJournals } from '@/lib/api';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JournalsDirectory } from '@/components/JournalsDirectory';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Browse Journals',

@@ -4,7 +4,7 @@ import { getEditorialBoard, getJournalSettings, listPublishedPages } from '@/lib
 import { PolicyLayout } from '@/components/PolicyLayout';
 import { EditorialProfileImage } from '@/components/EditorialProfileImage';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Editorial Board',

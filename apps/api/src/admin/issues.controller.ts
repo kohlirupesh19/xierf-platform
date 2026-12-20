@@ -409,7 +409,7 @@ export class IssuesController {
     });
 
     if (existing.status === 'PUBLISHED') {
-      void this.revalidation.revalidatePaths(['/', '/current-issue', '/archives', `/issue/${updated.slug}`], ['issues'], 'issue.updated');
+      await this.revalidation.revalidatePaths(['/', '/current-issue', '/archives', `/issue/${updated.slug}`], ['issues'], 'issue.updated');
     }
 
     return updated;
@@ -829,7 +829,7 @@ export class IssuesController {
       },
     });
 
-    void this.revalidation.revalidatePaths(['/', '/current-issue', '/archives', '/sitemap.xml']);
+    await this.revalidation.revalidatePaths(['/', '/current-issue', '/archives']);
 
     return {
       deleted: true,

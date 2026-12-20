@@ -3,7 +3,7 @@ import { getJournalPolicyPage, getPublicJournal } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function JournalPolicyDetailPage({
   params,

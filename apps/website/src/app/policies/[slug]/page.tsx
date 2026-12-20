@@ -11,7 +11,7 @@ import {
 import { sanitizeHtml } from '@/lib/sanitize';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({
   params,

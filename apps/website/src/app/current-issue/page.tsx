@@ -4,7 +4,7 @@ import { getCurrentIssue, getJournalSettings } from '@/lib/api';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IssueDetailView } from '@/components/IssueDetailView';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Current Issue',

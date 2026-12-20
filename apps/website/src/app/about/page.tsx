@@ -2,7 +2,7 @@ import { getJournalSettings, getPolicyPage, listPublishedPages } from '@/lib/api
 import { sanitizeHtml } from '@/lib/sanitize';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'About the Journal',
