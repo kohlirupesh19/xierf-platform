@@ -131,6 +131,10 @@ export async function JournalSubNav({
       if (depth > 3) return [];
       const list = byParent.get(parentId) ?? [];
       return list.flatMap((it): JournalNavLink[] => {
+        // Hide menu links pointing to unpublished/deleted custom pages so visitors never hit a 404
+        if (it.itemType === 'PAGE' && (!it.pageSlug || !pageBySlug.has(it.pageSlug))) {
+          return [];
+        }
         const href =
           it.itemType === 'HOME'
             ? base

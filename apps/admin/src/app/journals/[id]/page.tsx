@@ -24,13 +24,11 @@ export default function EditJournalPage() {
   const [form, setForm] = useState<Record<string, any>>({});
   const [pages, setPages] = useState<JournalPageItem[]>([]);
   const [headings, setHeadings] = useState<Array<{ id: string; label: string }>>([]);
-  const [selectedSlug, setSelectedSlug] = useState<string>('');
-  const [pageDraft, setPageDraft] = useState<{ title: string; summary: string; contentHtml: string; isPublished: boolean }>({ title: '', summary: '', contentHtml: '', isPublished: true });
+  const [navMenuMap, setNavMenuMap] = useState<Record<string, string>>({});
   const [volumes, setVolumes] = useState<any[]>([]);
   const [issues, setIssues] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [savingPage, setSavingPage] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -41,21 +39,26 @@ export default function EditJournalPage() {
       const [data, pageRes, navRes, volRes, issRes] = await Promise.all([
         apiRequest<Record<string, any>>(`/admin/journals/${id}`),
         apiRequest<{ data: JournalPageItem[] }>(`/admin/journals/${id}/pages`),
-        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null }> }>(`/admin/journals/${id}/navigation`),
+        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null; itemType: string; pageSlug: string | null }> }>(`/admin/journals/${id}/navigation`),
         apiRequest<{ data: any[] }>(`/admin/volumes?journalId=${id}`),
         apiRequest<{ data: any[] }>(`/admin/issues?journalId=${id}`),
       ]);
       setForm(data);
       if (data?.slug) setSelectedJournalSlug(data.slug);
       setPages(pageRes.data);
-      setHeadings((navRes.data || []).filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label })));
+      const navRows = navRes.data || [];
+      const topHeadings = navRows.filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label }));
+      setHeadings(topHeadings);
+      const headingLabelById = new Map(topHeadings.map((h) => [h.id, h.label]));
+      const nextNavMap: Record<string, string> = {};
+      for (const n of navRows) {
+        if (n.itemType === 'PAGE' && n.pageSlug && n.parentId && headingLabelById.has(n.parentId)) {
+          nextNavMap[n.pageSlug] = headingLabelById.get(n.parentId)!;
+        }
+      }
+      setNavMenuMap(nextNavMap);
       setVolumes(volRes.data);
       setIssues(issRes.data);
-      if (pageRes.data.length > 0 && !selectedSlug) {
-        const first = pageRes.data[0];
-        setSelectedSlug(first.baseSlug);
-        setPageDraft({ title: first.title, summary: first.summary || '', contentHtml: first.contentHtml, isPublished: first.isPublished });
-      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load journal');
     } finally {
@@ -66,14 +69,6 @@ export default function EditJournalPage() {
   useEffect(() => {
     void load();
   }, [id]);
-
-  function selectPage(slug: string) {
-    setSelectedSlug(slug);
-    const p = pages.find((x) => x.baseSlug === slug);
-    if (p) {
-      setPageDraft({ title: p.title, summary: p.summary || '', contentHtml: p.contentHtml, isPublished: p.isPublished });
-    }
-  }
 
   function set(key: string, value: unknown) {
     setForm((p) => ({ ...p, [key]: value }));
@@ -134,26 +129,6 @@ export default function EditJournalPage() {
       setError(err instanceof ApiError ? err.message : 'Save failed');
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handleSavePage(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedSlug) return;
-    setSavingPage(true);
-    setError(null);
-    setSuccess(null);
-    try {
-      await apiRequest(`/admin/journals/${id}/pages/${selectedSlug}`, {
-        method: 'PUT',
-        body: JSON.stringify(pageDraft),
-      });
-      setSuccess(`Saved journal-specific page "${selectedSlug}" and synced with public website.`);
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to save page override');
-    } finally {
-      setSavingPage(false);
     }
   }
 
@@ -274,8 +249,8 @@ export default function EditJournalPage() {
       <div className="mb-6 flex gap-1 border-b border-border-hairline">
         {[
           { id: 'profile', label: 'Profile & Settings' },
-          { id: 'builder', label: `Navigation Headings (${headings.length})` },
           { id: 'pages', label: `Custom Pages (${pages.length})` },
+          { id: 'builder', label: `Navigation Settings (${headings.length})` },
           { id: 'content', label: `Volumes & Issues (${volumes.length} vol · ${issues.length} iss)` },
         ].map((t) => (
           <button
@@ -455,6 +430,7 @@ export default function EditJournalPage() {
           journalSlug={form.slug || ''}
           journalAcronym={form.acronym || 'Journal'}
           pages={pages}
+          onChanged={load}
         />
       )}
 
@@ -466,6 +442,8 @@ export default function EditJournalPage() {
           journalIsPublic={Boolean(form.isPublic && form.status === 'ACTIVE')}
           pages={pages}
           headings={headings}
+          navMenuMap={navMenuMap}
+          onOpenNavigationTab={() => setTab('builder')}
           onReload={load}
         />
       )}

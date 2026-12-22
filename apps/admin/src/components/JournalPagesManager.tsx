@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
+  ArrowRight,
   ExternalLink,
   Eye,
   EyeOff,
@@ -45,16 +44,7 @@ export interface HeadingOption {
   label: string;
 }
 
-type FilterMode = 'all' | 'published' | 'draft' | 'unassigned' | 'hidden' | 'override' | 'custom';
-
-const CORE_DROPDOWN_PARENTS: Array<{ value: string; label: string }> = [
-  { value: 'dropdown:about', label: 'Dropdown under: About' },
-  { value: 'dropdown:aim-and-scope', label: 'Dropdown under: Aims & Scope' },
-  { value: 'dropdown:editorial-board', label: 'Dropdown under: Editorial Board' },
-  { value: 'dropdown:author-guidelines', label: 'Dropdown under: Author Guidelines' },
-  { value: 'dropdown:apc', label: 'Dropdown under: APC' },
-  { value: 'dropdown:contact', label: 'Dropdown under: Contact' },
-];
+type FilterMode = 'all' | 'published' | 'draft' | 'custom' | 'override';
 
 function slugifyTitle(input: string): string {
   return input
@@ -66,9 +56,8 @@ function slugifyTitle(input: string): string {
     .replace(/^-|-$/g, '');
 }
 
-function getDynamicStatusInfo(
+function getStatusBadge(
   p: JournalPageRecord,
-  hasHeadings: boolean,
   journalIsPublic: boolean,
 ): { label: string; className: string; title: string } {
   if (!p.isPublished) {
@@ -85,53 +74,11 @@ function getDynamicStatusInfo(
       title: 'Page is published, but this journal is still in DRAFT status',
     };
   }
-  if (hasHeadings && !p.headingId && (p.isVisibleInNav ?? true)) {
-    return {
-      label: 'Unassigned',
-      className: 'bg-amber-100 text-amber-900',
-      title: 'Published, but not assigned under any main navigation heading',
-    };
-  }
-  if (!(p.isVisibleInNav ?? true) || p.navigationGroup === 'hidden') {
-    return {
-      label: 'Unlisted',
-      className: 'bg-slate-100 text-slate-800 ring-1 ring-slate-300',
-      title: 'Live at direct URL, hidden from navbar',
-    };
-  }
   return {
     label: 'Live',
     className: 'bg-emerald-100 text-emerald-900',
-    title: 'Published and live on the journal website',
+    title: 'Published and accessible on the journal website',
   };
-}
-
-function getDynamicPlacementBadge(
-  p: JournalPageRecord,
-  headingMap: Map<string, string>,
-  hasHeadings: boolean,
-): { label: string; isUnassigned: boolean } {
-  if (hasHeadings) {
-    if (p.headingId && headingMap.has(p.headingId)) {
-      return { label: `${headingMap.get(p.headingId)} ▾`, isUnassigned: false };
-    }
-    if (p.headingId) {
-      return { label: 'Missing Heading', isUnassigned: true };
-    }
-    return { label: 'No Heading', isUnassigned: true };
-  }
-  if (!(p.isVisibleInNav ?? true) || p.navigationGroup === 'hidden') {
-    return { label: 'Hidden', isUnassigned: false };
-  }
-  if (p.navigationGroup === 'main') return { label: 'Main Nav', isUnassigned: false };
-  if (p.navigationGroup === 'policies') return { label: 'Policies ▾', isUnassigned: false };
-  if (p.navigationGroup === 'more') return { label: 'More ▾', isUnassigned: false };
-  if (p.navigationGroup === 'footer') return { label: 'Footer', isUnassigned: false };
-  if (p.navigationGroup.startsWith('dropdown:')) {
-    const parent = p.navigationGroup.slice('dropdown:'.length).replace(/-/g, ' ');
-    return { label: `Under ${parent}`, isUnassigned: false };
-  }
-  return { label: p.navigationGroup || 'Unassigned', isUnassigned: !p.navigationGroup };
 }
 
 export function JournalPagesManager({
@@ -141,6 +88,8 @@ export function JournalPagesManager({
   journalIsPublic = true,
   pages,
   headings = [],
+  navMenuMap,
+  onOpenNavigationTab,
   onReload,
 }: {
   journalId: string;
@@ -149,16 +98,17 @@ export function JournalPagesManager({
   journalIsPublic?: boolean;
   pages: JournalPageRecord[];
   headings?: HeadingOption[];
+  navMenuMap?: Record<string, string>;
+  onOpenNavigationTab?: () => void;
   onReload: () => Promise<void>;
 }) {
-  const hasHeadings = headings.length > 0;
   const headingMap = useMemo(() => new Map(headings.map((h) => [h.id, h.label])), [headings]);
+
   const [selectedSlug, setSelectedSlug] = useState<string>(pages[0]?.baseSlug || '');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>('all');
   const [previewMode, setPreviewMode] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [reordering, setReordering] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -172,32 +122,6 @@ export function JournalPagesManager({
     () => pages.find((p) => p.baseSlug === selectedSlug) || pages[0] || null,
     [pages, selectedSlug],
   );
-
-  // Dynamic dropdown parent options include built-in journal tabs + any custom/template page set to Main Nav
-  const placementOptions = useMemo(() => {
-    const dynamicMainParents = pages
-      .filter(
-        (p) =>
-          p.isPublished &&
-          p.isVisibleInNav &&
-          p.navigationGroup === 'main' &&
-          p.baseSlug !== selectedPage?.baseSlug,
-      )
-      .map((p) => ({
-        value: `dropdown:${p.baseSlug}`,
-        label: `Dropdown under: ${p.title}`,
-      }));
-
-    return [
-      { value: 'main', label: 'Main Navbar (Top-Level Tab)' },
-      { value: 'policies', label: 'Dropdown: Policies' },
-      { value: 'more', label: 'Dropdown: More' },
-      ...CORE_DROPDOWN_PARENTS,
-      ...dynamicMainParents,
-      { value: 'footer', label: 'Footer Only' },
-      { value: 'hidden', label: 'Unlisted (Direct URL Only)' },
-    ];
-  }, [pages, selectedPage?.baseSlug]);
 
   const categorySuggestions = useMemo(() => {
     const defaults = [
@@ -215,37 +139,17 @@ export function JournalPagesManager({
     return Array.from(new Set([...defaults, ...existing]));
   }, [pages]);
 
-  const [draft, setDraft] = useState<{
-    title: string;
-    summary: string;
-    contentHtml: string;
-    category: string;
-    isPublished: boolean;
-    isVisibleInNav: boolean;
-    showInFooter: boolean;
-    showInSitemap: boolean;
-    navigationGroup: string;
-    headingId: string;
-    displayOrder: number;
-    seoTitle: string;
-    seoDescription: string;
-    canonicalUrl: string;
-  }>(() => ({
+  const [draft, setDraft] = useState({
     title: selectedPage?.title || '',
     summary: selectedPage?.summary || '',
     contentHtml: selectedPage?.contentHtml || '',
-    category: selectedPage?.category || 'POLICY',
+    category: selectedPage?.category || 'General',
     isPublished: selectedPage?.isPublished ?? true,
-    isVisibleInNav: selectedPage?.isVisibleInNav ?? true,
-    showInFooter: selectedPage?.showInFooter ?? false,
     showInSitemap: selectedPage?.showInSitemap ?? true,
-    navigationGroup: selectedPage?.navigationGroup || 'policies',
-    headingId: selectedPage?.headingId || '',
-    displayOrder: selectedPage?.displayOrder ?? 0,
     seoTitle: selectedPage?.seoTitle || '',
     seoDescription: selectedPage?.seoDescription || '',
     canonicalUrl: selectedPage?.canonicalUrl || '',
-  }));
+  });
 
   const [newPage, setNewPage] = useState({
     title: '',
@@ -253,11 +157,7 @@ export function JournalPagesManager({
     summary: '',
     contentHtml: '<p></p>',
     category: 'General',
-    navigationGroup: 'main',
-    headingId: headings[0]?.id || '',
     isPublished: true,
-    isVisibleInNav: true,
-    showInFooter: false,
     showInSitemap: true,
   });
 
@@ -269,12 +169,7 @@ export function JournalPagesManager({
       contentHtml: p.contentHtml,
       category: p.category,
       isPublished: p.isPublished,
-      isVisibleInNav: p.isVisibleInNav ?? true,
-      showInFooter: p.showInFooter ?? false,
       showInSitemap: p.showInSitemap ?? true,
-      navigationGroup: p.navigationGroup || (p.isCustom ? 'main' : 'policies'),
-      headingId: p.headingId || '',
-      displayOrder: p.displayOrder ?? 0,
       seoTitle: p.seoTitle || '',
       seoDescription: p.seoDescription || '',
       canonicalUrl: p.canonicalUrl || '',
@@ -297,25 +192,27 @@ export function JournalPagesManager({
     setDirty(true);
   }
 
+  function getMenuLocationLabel(p: JournalPageRecord): string | null {
+    if (navMenuMap?.[p.baseSlug]) return navMenuMap[p.baseSlug];
+    if (p.headingId && headingMap.has(p.headingId)) return headingMap.get(p.headingId)!;
+    return null;
+  }
+
   const filteredPages = useMemo(() => {
     const q = search.trim().toLowerCase();
     return pages.filter((p) => {
       if (filter === 'published' && !p.isPublished) return false;
       if (filter === 'draft' && p.isPublished) return false;
-      if (filter === 'unassigned' && (!hasHeadings || Boolean(p.headingId))) return false;
-      if (filter === 'hidden' && (p.isVisibleInNav ?? true)) return false;
       if (filter === 'override' && !p.isOverride) return false;
       if (filter === 'custom' && !p.isCustom) return false;
       if (!q) return true;
-      const headingLabel = p.headingId ? headingMap.get(p.headingId) || '' : '';
       return (
         p.title.toLowerCase().includes(q) ||
         p.baseSlug.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        headingLabel.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q)
       );
     });
-  }, [pages, search, filter, hasHeadings, headingMap]);
+  }, [pages, search, filter]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -330,21 +227,16 @@ export function JournalPagesManager({
           title: draft.title.trim(),
           summary: draft.summary.trim() || null,
           contentHtml: draft.contentHtml,
-          category: draft.category,
+          category: draft.category.trim() || 'General',
           isPublished: draft.isPublished,
-          isVisibleInNav: draft.isVisibleInNav,
-          showInFooter: draft.showInFooter,
           showInSitemap: draft.showInSitemap,
-          navigationGroup: draft.navigationGroup,
-          headingId: draft.headingId || null,
-          displayOrder: Number(draft.displayOrder) || 0,
           seoTitle: draft.seoTitle.trim() || null,
           seoDescription: draft.seoDescription.trim() || null,
           canonicalUrl: draft.canonicalUrl.trim() || null,
         }),
       });
       setDirty(false);
-      setSuccess(`Saved "${draft.title}" for ${journalAcronym} and synced with the live website.`);
+      setSuccess(`Saved "${draft.title}" for ${journalAcronym}.`);
       await onReload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to save page.');
@@ -366,13 +258,12 @@ export function JournalPagesManager({
           slug: (newPage.slug || slugifyTitle(newPage.title)).trim(),
           summary: newPage.summary.trim() || null,
           contentHtml: newPage.contentHtml,
-          category: newPage.category,
-          navigationGroup: newPage.navigationGroup,
-          headingId: newPage.headingId || null,
+          category: newPage.category.trim() || 'General',
           isPublished: newPage.isPublished,
-          isVisibleInNav: newPage.isVisibleInNav,
-          showInFooter: newPage.showInFooter,
+          isVisibleInNav: true,
           showInSitemap: newPage.showInSitemap,
+          navigationGroup: 'hidden',
+          headingId: null,
           displayOrder: pages.length * 10 + 10,
         }),
       });
@@ -383,16 +274,12 @@ export function JournalPagesManager({
         summary: '',
         contentHtml: '<p></p>',
         category: 'General',
-        navigationGroup: 'main',
-        headingId: headings[0]?.id || '',
         isPublished: true,
-        isVisibleInNav: true,
-        showInFooter: false,
         showInSitemap: true,
       });
       await onReload();
       loadPageIntoDraft(created);
-      setSuccess(`Custom page "${created.title}" created and synced for ${journalAcronym}.`);
+      setSuccess(`Custom page "${created.title}" created. Assign it to a menu in Navigation Settings whenever you are ready.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to create custom page.');
     } finally {
@@ -415,11 +302,10 @@ export function JournalPagesManager({
         setDirty(false);
         setSuccess(
           mode === 'delete-custom'
-            ? `Custom page "${page.title}" permanently deleted from ${journalAcronym}.`
-            : `Override removed. "${page.title}" now inherits the global template again.`,
+            ? `Custom page "${page.title}" permanently deleted.`
+            : `Override removed. "${page.title}" now inherits the default template.`,
         );
       } else {
-        // Remove/disable ANY template or overridden page for this journal only (keeps global template safe)
         await apiRequest(`/admin/journals/${journalId}/pages/${page.baseSlug}`, {
           method: 'PUT',
           body: JSON.stringify({
@@ -431,22 +317,14 @@ export function JournalPagesManager({
             isVisibleInNav: false,
             showInFooter: false,
             showInSitemap: false,
-            navigationGroup: 'hidden',
-            displayOrder: page.displayOrder,
+            headingId: null,
           }),
         });
         setDirty(false);
         if (selectedPage?.baseSlug === page.baseSlug) {
-          setDraft((prev) => ({
-            ...prev,
-            isPublished: false,
-            isVisibleInNav: false,
-            showInFooter: false,
-            showInSitemap: false,
-            navigationGroup: 'hidden',
-          }));
+          setDraft((prev) => ({ ...prev, isPublished: false, showInSitemap: false }));
         }
-        setSuccess(`"${page.title}" removed from ${journalAcronym}'s live website and navigation.`);
+        setSuccess(`"${page.title}" unpublished and hidden on ${journalAcronym}.`);
       }
       await onReload();
     } catch (err) {
@@ -456,41 +334,12 @@ export function JournalPagesManager({
     }
   }
 
-  async function moveOrder(index: number, direction: -1 | 1) {
-    const target = index + direction;
-    if (target < 0 || target >= pages.length) return;
-    const reordered = [...pages];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(target, 0, moved);
-
-    setReordering(true);
-    setError(null);
-    try {
-      await apiRequest(`/admin/journals/${journalId}/pages/reorder`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          items: reordered.map((p, idx) => ({
-            baseSlug: p.baseSlug,
-            displayOrder: (idx + 1) * 10,
-          })),
-        }),
-      });
-      setSuccess('Page order saved and synced.');
-      await onReload();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to reorder pages.');
-    } finally {
-      setReordering(false);
-    }
-  }
-
   const publicUrl = selectedPage
-    ? selectedPage.isCustom || Boolean(selectedPage.headingId) || selectedPage.navigationGroup === 'main' || selectedPage.navigationGroup.startsWith('dropdown:')
+    ? selectedPage.isCustom || Boolean(selectedPage.headingId)
       ? `${WEBSITE_URL}/journals/${journalSlug}/${selectedPage.baseSlug}`
       : `${WEBSITE_URL}/journals/${journalSlug}/policies/${selectedPage.baseSlug}`
     : `${WEBSITE_URL}/journals/${journalSlug}`;
 
-  const unassignedCount = hasHeadings ? pages.filter((p) => !p.headingId).length : 0;
   const draftCount = pages.filter((p) => !p.isPublished).length;
   const liveCount = pages.filter((p) => p.isPublished).length;
 
@@ -501,6 +350,23 @@ export function JournalPagesManager({
           <option key={cat} value={cat} />
         ))}
       </datalist>
+
+      {/* Clear Single-Purpose Notice */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border-hairline bg-surface px-4 py-2.5 text-xs text-navy-900">
+        <span>
+          <strong>Build &amp; edit page content here.</strong> To place pages into navbar dropdowns or change their order, use <strong>Navigation Settings</strong>.
+        </span>
+        {onOpenNavigationTab && (
+          <button
+            type="button"
+            onClick={onOpenNavigationTab}
+            className="inline-flex items-center gap-1 font-semibold text-navy-950 underline decoration-gold-500 decoration-2 underline-offset-4 hover:text-navy-800"
+          >
+            <span>Open Navigation Settings</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-white p-3.5">
@@ -517,7 +383,7 @@ export function JournalPagesManager({
               className="rounded border border-slate-300 py-1.5 pl-8 pr-3 text-xs"
             />
           </div>
-          <label htmlFor="journal-pages-filter" className="sr-only">Filter pages by status</label>
+          <label htmlFor="journal-pages-filter" className="sr-only">Filter pages</label>
           <select
             id="journal-pages-filter"
             value={filter}
@@ -527,10 +393,8 @@ export function JournalPagesManager({
             <option value="all">All Pages ({pages.length})</option>
             <option value="published">Published ({liveCount})</option>
             <option value="draft">Drafts ({draftCount})</option>
-            {hasHeadings && <option value="unassigned">Unassigned ({unassignedCount})</option>}
-            <option value="hidden">Hidden from Nav</option>
-            <option value="override">Journal Overrides</option>
             <option value="custom">Custom Pages</option>
+            <option value="override">Edited Templates</option>
           </select>
         </div>
 
@@ -553,43 +417,6 @@ export function JournalPagesManager({
         </div>
       </div>
 
-      {/* Live Dynamic Navbar Preview */}
-      <div className="flex flex-wrap items-center gap-2 rounded border border-border-hairline bg-surface px-4 py-2.5 text-[11px] text-navy-900">
-        <span className="font-bold uppercase tracking-wide">Live Headings:</span>
-        {!journalIsPublic && (
-          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
-            Journal is DRAFT — publish journal to make pages public
-          </span>
-        )}
-        {hasHeadings ? (
-          headings.map((h) => {
-            const count = pages.filter((p) => p.isPublished && p.headingId === h.id).length;
-            return (
-              <span
-                key={h.id}
-                className="inline-flex items-center gap-1 rounded border border-border-hairline bg-white px-2 py-0.5 font-medium text-navy-900"
-              >
-                <span>{h.label}</span>
-                <span className="text-ink-muted">▾ ({count})</span>
-              </span>
-            );
-          })
-        ) : (
-          <span className="text-ink-muted">
-            No custom headings initialized yet — go to the <strong>Navigation Headings</strong> tab to create or initialize headings.
-          </span>
-        )}
-        {hasHeadings && unassignedCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setFilter('unassigned')}
-            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-bold text-amber-900 hover:bg-amber-100"
-          >
-            {unassignedCount} Unassigned — Review
-          </button>
-        )}
-      </div>
-
       {error && (
         <div role="alert" className="rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
           {error}
@@ -602,17 +429,16 @@ export function JournalPagesManager({
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Page List */}
+        {/* Page List (clean, NO competing ordering arrows or nav dropdown controls) */}
         <aside aria-label="Journal pages list" className="rounded border border-border-hairline bg-white p-2 lg:col-span-4">
           {filteredPages.length === 0 ? (
             <p className="p-6 text-center text-xs text-ink-muted">No pages match this filter.</p>
           ) : (
             <ul role="list" className="max-h-[70vh] divide-y divide-border-hairline overflow-y-auto">
               {filteredPages.map((p) => {
-                const fullIndex = pages.findIndex((x) => x.baseSlug === p.baseSlug);
                 const active = selectedPage?.baseSlug === p.baseSlug;
-                const statusInfo = getDynamicStatusInfo(p, hasHeadings, journalIsPublic);
-                const placement = getDynamicPlacementBadge(p, headingMap, hasHeadings);
+                const statusInfo = getStatusBadge(p, journalIsPublic);
+                const menuLoc = getMenuLocationLabel(p);
                 return (
                   <li
                     key={p.baseSlug}
@@ -637,7 +463,7 @@ export function JournalPagesManager({
                           </span>
                         ) : p.isOverride ? (
                           <span className="rounded bg-gold-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-navy-950">
-                            Override
+                            Edited
                           </span>
                         ) : (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
@@ -650,51 +476,25 @@ export function JournalPagesManager({
                         >
                           {statusInfo.label}
                         </span>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                            placement.isUnassigned
-                              ? 'border-amber-300 bg-amber-50 text-amber-900'
-                              : 'border-border-hairline bg-white text-ink-muted'
-                          }`}
-                        >
-                          {placement.label}
+                        <span className="rounded border border-border-hairline bg-white px-1.5 py-0.5 text-[10px] text-ink-muted">
+                          {menuLoc ? `In: ${menuLoc}` : 'Not in menu'}
                         </span>
                       </div>
                     </button>
 
-                    <div className="flex shrink-0 flex-col items-center gap-0.5">
-                      <button
-                        type="button"
-                        disabled={reordering || fullIndex <= 0}
-                        onClick={() => void moveOrder(fullIndex, -1)}
-                        aria-label={`Move ${p.title} up`}
-                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={reordering || fullIndex === pages.length - 1}
-                        onClick={() => void moveOrder(fullIndex, 1)}
-                        aria-label={`Move ${p.title} down`}
-                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-ink-muted hover:bg-slate-200 hover:text-navy-950 disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmAction({
-                            mode: p.isCustom ? 'delete-custom' : 'remove-from-journal',
-                            page: p,
-                          })
-                        }
-                        aria-label={p.isCustom ? `Delete custom page ${p.title}` : `Remove ${p.title} from ${journalAcronym}`}
-                        className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-red-700 hover:bg-red-50 hover:text-red-900"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmAction({
+                          mode: p.isCustom ? 'delete-custom' : 'remove-from-journal',
+                          page: p,
+                        })
+                      }
+                      aria-label={p.isCustom ? `Delete custom page ${p.title}` : `Remove ${p.title} from ${journalAcronym}`}
+                      className="inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center rounded text-red-700 hover:bg-red-50 hover:text-red-900"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </li>
                 );
               })}
@@ -702,7 +502,7 @@ export function JournalPagesManager({
           )}
         </aside>
 
-        {/* Page Editor */}
+        {/* Page Content Editor */}
         {selectedPage ? (
           <form onSubmit={handleSave} className="space-y-4 rounded border border-border-hairline bg-white p-5 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
@@ -714,8 +514,8 @@ export function JournalPagesManager({
                   {selectedPage.isCustom
                     ? `Custom page belonging only to ${journalAcronym}`
                     : selectedPage.isOverride
-                      ? `Overrides global template for ${journalAcronym}`
-                      : `Inheriting global template — saving creates an override for ${journalAcronym}`}
+                      ? `Customized for ${journalAcronym}`
+                      : `Default template — saving customizes it for ${journalAcronym} only`}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -740,7 +540,7 @@ export function JournalPagesManager({
                     onClick={() => setConfirmAction({ mode: 'restore-template', page: selectedPage })}
                     className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" /> Restore Template
+                    <RotateCcw className="h-3.5 w-3.5" /> Restore Default
                   </button>
                 )}
                 <button
@@ -754,15 +554,16 @@ export function JournalPagesManager({
                   className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
                 >
                   {selectedPage.isCustom ? <Trash2 className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                  <span>{selectedPage.isCustom ? 'Delete Page' : 'Remove from Journal'}</span>
+                  <span>{selectedPage.isCustom ? 'Delete Page' : 'Unpublish & Hide'}</span>
                 </button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold">Page Title</label>
+                <label htmlFor="page-edit-title" className="block text-xs font-semibold">Page Title</label>
                 <input
+                  id="page-edit-title"
                   required
                   value={draft.title}
                   onChange={(e) => updateDraft('title', e.target.value)}
@@ -770,56 +571,29 @@ export function JournalPagesManager({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold">Summary</label>
+                <label htmlFor="page-edit-summary" className="block text-xs font-semibold">Summary</label>
                 <input
+                  id="page-edit-summary"
                   value={draft.summary}
                   onChange={(e) => updateDraft('summary', e.target.value)}
                   className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold">Category (type any custom category)</label>
+              <div className="sm:col-span-2">
+                <label htmlFor="page-edit-category" className="block text-xs font-semibold">Category (type any label)</label>
                 <input
+                  id="page-edit-category"
                   list="journal-page-categories"
                   value={draft.category}
                   onChange={(e) => updateDraft('category', e.target.value)}
-                  placeholder="e.g. Research Highlights, Ethics, Indexing…"
+                  placeholder="e.g. Policy, Ethics, Research Highlights…"
                   className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold">Assign Under Main Navigation Heading</label>
-                {headings.length > 0 ? (
-                  <select
-                    value={draft.headingId}
-                    onChange={(e) => updateDraft('headingId', e.target.value)}
-                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
-                  >
-                    <option value="">(Unassigned — draft/fallback placement)</option>
-                    {headings.map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.label} ▾
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <select
-                    value={draft.navigationGroup}
-                    onChange={(e) => updateDraft('navigationGroup', e.target.value)}
-                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
-                  >
-                    {placementOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold">Content (HTML / Safe Markup)</label>
+              <label htmlFor="page-edit-content" className="block text-xs font-semibold">Content (HTML / Safe Markup)</label>
               {previewMode ? (
                 <div
                   className="academic-prose mt-1 max-h-[340px] overflow-y-auto rounded border border-slate-300 bg-slate-50 p-4 text-sm"
@@ -827,6 +601,7 @@ export function JournalPagesManager({
                 />
               ) : (
                 <textarea
+                  id="page-edit-content"
                   rows={12}
                   required
                   value={draft.contentHtml}
@@ -836,22 +611,14 @@ export function JournalPagesManager({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3 rounded border border-border-hairline bg-surface p-3 sm:grid-cols-4">
-              <label className="flex items-center gap-2 text-xs font-medium">
+            <div className="flex flex-wrap items-center gap-6 rounded border border-border-hairline bg-surface p-3 text-xs font-medium">
+              <label className="flex items-center gap-2">
                 <input type="checkbox" checked={draft.isPublished} onChange={(e) => updateDraft('isPublished', e.target.checked)} />
                 Published
               </label>
-              <label className="flex items-center gap-2 text-xs font-medium">
-                <input type="checkbox" checked={draft.isVisibleInNav} onChange={(e) => updateDraft('isVisibleInNav', e.target.checked)} />
-                Show in Navbar
-              </label>
-              <label className="flex items-center gap-2 text-xs font-medium">
-                <input type="checkbox" checked={draft.showInFooter} onChange={(e) => updateDraft('showInFooter', e.target.checked)} />
-                Show in Footer
-              </label>
-              <label className="flex items-center gap-2 text-xs font-medium">
+              <label className="flex items-center gap-2">
                 <input type="checkbox" checked={draft.showInSitemap} onChange={(e) => updateDraft('showInSitemap', e.target.checked)} />
-                In Sitemap
+                Include in Google Sitemap
               </label>
             </div>
 
@@ -859,16 +626,16 @@ export function JournalPagesManager({
               <summary className="cursor-pointer text-xs font-bold text-navy-900">SEO Settings (Optional)</summary>
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block text-[11px] font-semibold">SEO Title</label>
-                  <input value={draft.seoTitle} onChange={(e) => updateDraft('seoTitle', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                  <label htmlFor="page-seo-title" className="block text-[11px] font-semibold">SEO Title</label>
+                  <input id="page-seo-title" value={draft.seoTitle} onChange={(e) => updateDraft('seoTitle', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold">Canonical URL</label>
-                  <input value={draft.canonicalUrl} onChange={(e) => updateDraft('canonicalUrl', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                  <label htmlFor="page-seo-canonical" className="block text-[11px] font-semibold">Canonical URL</label>
+                  <input id="page-seo-canonical" value={draft.canonicalUrl} onChange={(e) => updateDraft('canonicalUrl', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold">Meta Description</label>
-                  <textarea rows={2} value={draft.seoDescription} onChange={(e) => updateDraft('seoDescription', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
+                  <label htmlFor="page-seo-desc" className="block text-[11px] font-semibold">Meta Description</label>
+                  <textarea id="page-seo-desc" rows={2} value={draft.seoDescription} onChange={(e) => updateDraft('seoDescription', e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
                 </div>
               </div>
             </details>
@@ -883,18 +650,18 @@ export function JournalPagesManager({
                 className="inline-flex items-center gap-2 rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
               >
                 <Save className="h-3.5 w-3.5" />
-                {saving ? 'Saving…' : selectedPage.isCustom ? 'Save Custom Page' : `Save ${journalAcronym} Page Override`}
+                {saving ? 'Saving…' : 'Save Page'}
               </button>
             </div>
           </form>
         ) : (
           <div className="rounded border border-border-hairline bg-white p-10 text-center text-sm text-ink-muted lg:col-span-8">
-            Select a page to edit or create a custom page.
+            Select a page to edit or click <strong>Add Custom Page</strong>.
           </div>
         )}
       </div>
 
-      {/* Add Custom Page Modal */}
+      {/* Add Custom Page Modal (Clean — NO navigation dropdowns here!) */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form onSubmit={handleCreateCustom} className="w-full max-w-2xl space-y-4 rounded-lg border border-border-hairline bg-white p-6 shadow-xl">
@@ -906,8 +673,9 @@ export function JournalPagesManager({
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold">Page Title *</label>
+                <label htmlFor="new-page-title" className="block text-xs font-semibold">Page Title *</label>
                 <input
+                  id="new-page-title"
                   required
                   value={newPage.title}
                   onChange={(e) => {
@@ -923,8 +691,9 @@ export function JournalPagesManager({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold">URL Slug *</label>
+                <label htmlFor="new-page-slug" className="block text-xs font-semibold">URL Slug *</label>
                 <input
+                  id="new-page-slug"
                   required
                   value={newPage.slug}
                   onChange={(e) => setNewPage((prev) => ({ ...prev, slug: slugifyTitle(e.target.value) }))}
@@ -932,9 +701,10 @@ export function JournalPagesManager({
                   className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold">Category (type your own or pick)</label>
+              <div className="sm:col-span-2">
+                <label htmlFor="new-page-cat" className="block text-xs font-semibold">Category (type any label)</label>
                 <input
+                  id="new-page-cat"
                   list="journal-page-categories"
                   value={newPage.category}
                   onChange={(e) => setNewPage((prev) => ({ ...prev, category: e.target.value }))}
@@ -942,50 +712,38 @@ export function JournalPagesManager({
                   className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold">Assign Under Main Navigation Heading</label>
-                {headings.length > 0 ? (
-                  <select
-                    value={newPage.headingId}
-                    onChange={(e) => setNewPage((prev) => ({ ...prev, headingId: e.target.value }))}
-                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs font-medium"
-                  >
-                    <option value="">Select Heading…</option>
-                    {headings.map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {h.label} ▾
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <select
-                    value={newPage.navigationGroup}
-                    onChange={(e) => setNewPage((prev) => ({ ...prev, navigationGroup: e.target.value }))}
-                    className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    {placementOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
+              <div className="sm:col-span-2">
+                <label htmlFor="new-page-summary" className="block text-xs font-semibold">Summary</label>
+                <input
+                  id="new-page-summary"
+                  value={newPage.summary}
+                  onChange={(e) => setNewPage((prev) => ({ ...prev, summary: e.target.value }))}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
+                />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold">Summary</label>
-                <input value={newPage.summary} onChange={(e) => setNewPage((prev) => ({ ...prev, summary: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold">Content (HTML / Safe Markup) *</label>
-                <textarea rows={6} required value={newPage.contentHtml} onChange={(e) => setNewPage((prev) => ({ ...prev, contentHtml: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs" />
+                <label htmlFor="new-page-content" className="block text-xs font-semibold">Content (HTML / Safe Markup) *</label>
+                <textarea
+                  id="new-page-content"
+                  rows={6}
+                  required
+                  value={newPage.contentHtml}
+                  onChange={(e) => setNewPage((prev) => ({ ...prev, contentHtml: e.target.value }))}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={newPage.isPublished} onChange={(e) => setNewPage((prev) => ({ ...prev, isPublished: e.target.checked }))} /> Publish immediately</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={newPage.isVisibleInNav} onChange={(e) => setNewPage((prev) => ({ ...prev, isVisibleInNav: e.target.checked }))} /> Show in Navbar</label>
-            </div>
+            <p className="text-[11px] text-ink-muted">
+              After creating this page, assign it to any menu category under <strong>Navigation Settings</strong>.
+            </p>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" checked={newPage.isPublished} onChange={(e) => setNewPage((prev) => ({ ...prev, isPublished: e.target.checked }))} />
+              Publish immediately
+            </label>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowAddModal(false)} className="rounded border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button>
+              <button type="button" onClick={() => setShowAddModal(false)} className="rounded border border-slate-300 px-4 py-2 text-xs font-semibold">
+                Cancel
+              </button>
               <button type="submit" disabled={saving} className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-800 disabled:opacity-60">
                 {saving ? 'Creating…' : 'Create Page'}
               </button>
@@ -1000,22 +758,22 @@ export function JournalPagesManager({
           confirmAction?.mode === 'delete-custom'
             ? 'Delete Custom Page'
             : confirmAction?.mode === 'restore-template'
-              ? 'Restore Global Template'
-              : `Remove Page from ${journalAcronym}`
+              ? 'Restore Default Template'
+              : `Unpublish from ${journalAcronym}`
         }
         message={
           confirmAction?.mode === 'delete-custom'
             ? `Permanently delete "${confirmAction?.page.title}" from ${journalAcronym}?`
             : confirmAction?.mode === 'restore-template'
-              ? `Discard your ${journalAcronym} override for "${confirmAction?.page.title}" and restore the global template?`
-              : `Hide and unpublish "${confirmAction?.page.title}" on ${journalAcronym}'s live website and navbar? (Global template and other journals will NOT be affected.)`
+              ? `Discard your custom edits for "${confirmAction?.page.title}" and restore the default template?`
+              : `Unpublish and hide "${confirmAction?.page.title}" on ${journalAcronym}?`
         }
         confirmLabel={
           confirmAction?.mode === 'delete-custom'
             ? 'Delete Permanently'
             : confirmAction?.mode === 'restore-template'
-              ? 'Restore Template'
-              : 'Remove from Journal'
+              ? 'Restore Default'
+              : 'Unpublish & Hide'
         }
         destructive={confirmAction?.mode !== 'restore-template'}
         onCancel={() => setConfirmAction(null)}
