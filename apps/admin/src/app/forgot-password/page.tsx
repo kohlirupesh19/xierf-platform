@@ -2,9 +2,11 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { apiRequest, ApiError } from '@/lib/api';
 
 export default function ForgotPasswordPage() {
+  const router = useRouter();
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -15,15 +17,18 @@ export default function ForgotPasswordPage() {
     setSubmitting(true);
     setError(null);
     setStatus(null);
+    const normalized = email.trim().toLowerCase();
     try {
       const res = await apiRequest<{ message: string; smtpConfigured: boolean }>(
-        '/auth/forgot-password',
-        { method: 'POST', body: JSON.stringify({ email }) },
+        '/auth/password/forgot',
+        { method: 'POST', body: JSON.stringify({ email: normalized }) },
       );
+      if (res.smtpConfigured) {
+        router.push(`/reset-password?email=${encodeURIComponent(normalized)}&sent=1`);
+        return;
+      }
       setStatus(
-        res.smtpConfigured
-          ? res.message
-          : `${res.message} (Note: SMTP is not configured in this environment yet — configure SMTP_HOST in the API .env to deliver reset emails.)`,
+        `${res.message} (Note: SMTP is not configured in this environment yet — configure SMTP_HOST in the API .env to deliver reset codes.)`,
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Request failed');
@@ -34,10 +39,11 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-navy-950 px-4 py-12">
-      <div className="w-full max-w-md rounded border border-slate-700 bg-white p-8 shadow-2xl">
-        <h1 className="text-xl font-bold text-navy-900">Reset Administrator Password</h1>
+      <div className="w-full max-w-md rounded-lg border border-slate-700 bg-white p-8 shadow-2xl">
+        <h1 className="text-xl font-bold text-navy-900">Reset Account Password</h1>
         <p className="mt-2 text-sm text-ink-muted">
-          Enter your administrator email address to receive a single-use password reset link valid for 30 minutes.
+          Enter your registered email address to receive a single-use 6-digit password reset code.
+          MFA remains required when you sign in after resetting your password.
         </p>
 
         {status && (
@@ -71,13 +77,16 @@ export default function ForgotPasswordPage() {
             disabled={submitting}
             className="w-full rounded bg-navy-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
           >
-            {submitting ? 'Sending…' : 'Send Reset Link'}
+            {submitting ? 'Sending code…' : 'Send Reset Code'}
           </button>
         </form>
 
-        <div className="mt-5 text-center text-xs">
+        <div className="mt-5 flex items-center justify-between text-xs">
           <Link href="/login" className="font-medium text-slate-brand hover:underline">
             &larr; Back to sign in
+          </Link>
+          <Link href="/reset-password" className="text-ink-muted hover:text-navy-900 hover:underline">
+            Already have a code?
           </Link>
         </div>
       </div>

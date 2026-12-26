@@ -14,11 +14,15 @@ export const ROLE_NAMES = {
   SUPER_ADMIN: 'SUPER_ADMIN',
   PUBLISHER_ADMIN: 'PUBLISHER_ADMIN',
   JOURNAL_ADMIN: 'JOURNAL_ADMIN',
+  CHIEF_EDITOR: 'CHIEF_EDITOR',
   MANAGING_EDITOR: 'MANAGING_EDITOR',
   EDITOR: 'EDITOR',
+  EDITORIAL_BOARD: 'EDITORIAL_BOARD',
   CONTENT_ADMIN: 'CONTENT_ADMIN',
   CONTENT_EDITOR: 'CONTENT_EDITOR',
   READ_ONLY_AUDITOR: 'READ_ONLY_AUDITOR',
+  REVIEWER: 'REVIEWER',
+  AUTHOR: 'AUTHOR',
 } as const;
 
 export type RoleName = (typeof ROLE_NAMES)[keyof typeof ROLE_NAMES];
@@ -43,6 +47,16 @@ export const PERMISSIONS = {
   ANNOUNCEMENTS_MANAGE: 'announcements.manage',
   MEDIA_MANAGE: 'media.manage',
   AUDIT_READ: 'audit.read',
+  MANUSCRIPTS_VIEW_JOURNAL: 'manuscripts.view_journal',
+  MANUSCRIPTS_SCREEN: 'manuscripts.screen',
+  MANUSCRIPTS_ASSIGN_EDITOR: 'manuscripts.assign_editor',
+  REVIEWS_INVITE: 'reviews.invite',
+  REVIEWS_VIEW_ALL: 'reviews.view_all',
+  REVIEWS_SUBMIT: 'reviews.submit',
+  DECISIONS_RECOMMEND: 'decisions.recommend',
+  DECISIONS_ISSUE: 'decisions.issue',
+  INVITATIONS_MANAGE: 'invitations.manage',
+  AUTHOR_SUBMIT: 'author.submit',
 } as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -67,6 +81,11 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
     PERMISSIONS.ANNOUNCEMENTS_MANAGE,
     PERMISSIONS.MEDIA_MANAGE,
     PERMISSIONS.AUDIT_READ,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.MANUSCRIPTS_SCREEN,
+    PERMISSIONS.REVIEWS_INVITE,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
   ],
   JOURNAL_ADMIN: [
     PERMISSIONS.SETTINGS_READ,
@@ -83,6 +102,27 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
     PERMISSIONS.PAGES_MANAGE,
     PERMISSIONS.ANNOUNCEMENTS_MANAGE,
     PERMISSIONS.MEDIA_MANAGE,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.MANUSCRIPTS_SCREEN,
+    PERMISSIONS.REVIEWS_INVITE,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
+  ],
+  CHIEF_EDITOR: [
+    PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.MANUSCRIPTS_SCREEN,
+    PERMISSIONS.MANUSCRIPTS_ASSIGN_EDITOR,
+    PERMISSIONS.REVIEWS_INVITE,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
+    PERMISSIONS.DECISIONS_ISSUE,
+    PERMISSIONS.INVITATIONS_MANAGE,
+    PERMISSIONS.EDITORIAL_MANAGE,
+    PERMISSIONS.VOLUMES_MANAGE,
+    PERMISSIONS.ISSUES_MANAGE,
+    PERMISSIONS.ARTICLES_MANAGE,
+    PERMISSIONS.MEDIA_MANAGE,
   ],
   MANAGING_EDITOR: [
     PERMISSIONS.SETTINGS_READ,
@@ -96,6 +136,11 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
     PERMISSIONS.CALLS_MANAGE,
     PERMISSIONS.ANNOUNCEMENTS_MANAGE,
     PERMISSIONS.MEDIA_MANAGE,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.MANUSCRIPTS_SCREEN,
+    PERMISSIONS.REVIEWS_INVITE,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
   ],
   EDITOR: [
     PERMISSIONS.SETTINGS_READ,
@@ -103,6 +148,17 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
     PERMISSIONS.ISSUES_MANAGE,
     PERMISSIONS.ARTICLES_MANAGE,
     PERMISSIONS.MEDIA_MANAGE,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.MANUSCRIPTS_SCREEN,
+    PERMISSIONS.REVIEWS_INVITE,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
+  ],
+  EDITORIAL_BOARD: [
+    PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.MANUSCRIPTS_VIEW_JOURNAL,
+    PERMISSIONS.DECISIONS_RECOMMEND,
+    PERMISSIONS.REVIEWS_VIEW_ALL,
   ],
   CONTENT_ADMIN: [
     PERMISSIONS.SETTINGS_READ,
@@ -123,6 +179,8 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.AUDIT_READ,
   ],
+  REVIEWER: [PERMISSIONS.REVIEWS_SUBMIT],
+  AUTHOR: [PERMISSIONS.AUTHOR_SUBMIT],
 };
 
 export type VolumeStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
@@ -793,16 +851,136 @@ export interface PublicAnnouncement {
   createdAt: string;
 }
 
+export type AccountStatus =
+  | 'ACTIVE'
+  | 'INVITED'
+  | 'PENDING_VERIFICATION'
+  | 'EMAIL_VERIFIED'
+  | 'PENDING_APPROVAL'
+  | 'SUSPENDED'
+  | 'DEACTIVATED'
+  | 'LOCKED'
+  | 'RECOVERY_PENDING';
+
+export type ManuscriptStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'VALIDATION'
+  | 'INITIAL_SCREENING'
+  | 'AWAITING_EDITOR'
+  | 'EDITOR_ASSIGNED'
+  | 'REVIEWER_SELECTION'
+  | 'REVIEWER_INVITED'
+  | 'UNDER_REVIEW'
+  | 'REVIEWS_RECEIVED'
+  | 'EDITORIAL_ASSESSMENT'
+  | 'DECISION_PENDING'
+  | 'REVISION_REQUESTED'
+  | 'REVISED_SUBMITTED'
+  | 'RE_REVIEW'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'WITHDRAWN'
+  | 'PRODUCTION';
+
+export type ReviewerAssignmentStatus =
+  | 'INVITED'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'IN_PROGRESS'
+  | 'SUBMITTED'
+  | 'OVERDUE'
+  | 'CANCELLED'
+  | 'RECUSED';
+
+export type ReviewRecommendation = 'ACCEPT' | 'MINOR_REVISION' | 'MAJOR_REVISION' | 'REJECT';
+export type ReviewModel = 'DOUBLE_ANONYMOUS' | 'SINGLE_ANONYMOUS' | 'OPEN';
+
+export interface WorkspaceOption {
+  key: 'platform-admin' | 'editorial' | 'editor' | 'board' | 'reviewer' | 'author' | 'cms';
+  label: string;
+  href: string;
+  description: string;
+}
+
+export const MANUSCRIPT_STATUS_LABELS: Record<ManuscriptStatus, string> = {
+  DRAFT: 'Draft',
+  SUBMITTED: 'Submitted',
+  VALIDATION: 'Validation',
+  INITIAL_SCREENING: 'Initial Screening',
+  AWAITING_EDITOR: 'Awaiting Editor',
+  EDITOR_ASSIGNED: 'Editor Assigned',
+  REVIEWER_SELECTION: 'Reviewer Selection',
+  REVIEWER_INVITED: 'Reviewer Invited',
+  UNDER_REVIEW: 'Under Review',
+  REVIEWS_RECEIVED: 'Reviews Received',
+  EDITORIAL_ASSESSMENT: 'Editorial Assessment',
+  DECISION_PENDING: 'Decision Pending',
+  REVISION_REQUESTED: 'Revision Requested',
+  REVISED_SUBMITTED: 'Revised Submitted',
+  RE_REVIEW: 'Re-review',
+  ACCEPTED: 'Accepted',
+  REJECTED: 'Rejected',
+  WITHDRAWN: 'Withdrawn',
+  PRODUCTION: 'In Production',
+};
+export type MfaMethodType = 'EMAIL_OTP' | 'TOTP' | 'WEBAUTHN';
+export type MfaPolicyMode =
+  | 'OPTIONAL'
+  | 'ALL_USERS'
+  | 'ADMINS_ONLY'
+  | 'SUPER_ADMINS_ONLY'
+  | 'SELECTED_ROLES';
+
 export interface AuthenticatedAdmin {
   id: string;
   email: string;
+  username?: string | null;
   fullName: string;
   isActive: boolean;
+  emailVerified?: boolean;
+  accountStatus?: AccountStatus;
+  preferredMfaMethod?: MfaMethodType | null;
+  mustChangePassword?: boolean;
+  requireMfaReenroll?: boolean;
   twoFactorEnabled: boolean;
+  mfaRequired?: boolean;
   roles: RoleName[];
   permissions: PermissionCode[];
   assignedJournalIds?: string[];
   lastLoginAt: string | null;
+}
+
+export interface AuthSecuritySettingsDTO {
+  mfaPolicyMode: MfaPolicyMode;
+  mfaRequiredRoles: string[];
+  allowEmailOtp: boolean;
+  allowTotp: boolean;
+  otpExpirySeconds: number;
+  otpResendCooldownSeconds: number;
+  otpMaxAttempts: number;
+  maxFailedLogins: number;
+  lockoutMinutes: number;
+  sessionIdleMinutes: number;
+  sessionAbsoluteHours: number;
+  rememberMeDays: number;
+  requireEmailVerification: boolean;
+  passwordHistoryCount: number;
+  smtpConfigured: boolean;
+  updatedAt: string;
+}
+
+export interface SessionSummary {
+  id: string;
+  ipAddress: string | null;
+  deviceLabel: string;
+  userAgent: string | null;
+  authMethod: string;
+  rememberMe: boolean;
+  isCurrent: boolean;
+  lastSeenAt: string;
+  expiresAt: string;
+  createdAt: string;
 }
 
 // =========================================================

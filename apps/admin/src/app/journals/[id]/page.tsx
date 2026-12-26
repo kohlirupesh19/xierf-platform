@@ -17,7 +17,11 @@ type JournalPageItem = JournalPageRecord;
 
 export default function EditJournalPage() {
   const { id } = useParams<{ id: string }>();
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const isSuperOnly = Boolean(
+    user?.roles.includes('SUPER_ADMIN') &&
+      !user.roles.some((r) => ['CHIEF_EDITOR', 'EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r)),
+  );
   const { refreshJournals, setSelectedJournalSlug } = useJournal();
   const canPublish = hasPermission(PERMISSIONS.JOURNALS_PUBLISH);
   const [tab, setTab] = useState<'profile' | 'pages' | 'builder' | 'content'>('profile');
@@ -202,6 +206,16 @@ export default function EditJournalPage() {
     >
       {error && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
       {success && <div role="status" className="mb-4 rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{success}</div>}
+      {isSuperOnly && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
+          <span>
+            <strong>Supervisory Mode:</strong> Journal pages and navigation are configured by the assigned Chief Editor. Use <strong>Journal Website Preview</strong> to inspect content and ask for changes.
+          </span>
+          <Link href="/platform-admin/journal-monitoring" className="rounded bg-navy-900 px-3 py-1.5 font-semibold text-white hover:bg-navy-800">
+            Open Preview &amp; Request Changes
+          </Link>
+        </div>
+      )}
 
       {/* Journal Hub Tabs + Main Website Scope Strip */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded border border-border-hairline bg-surface px-4 py-2.5 text-xs">

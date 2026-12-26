@@ -18,7 +18,7 @@ import { PERMISSIONS } from '@ijfma/shared-types';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
-import { CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
+import { CsrfGuard, PermissionsGuard, SessionAuthGuard, SuperAdminGuard } from '../auth/guards';
 import { CurrentAdmin, RequirePermissions } from '../common/decorators';
 import { sanitizeCmsHtml } from '../common/security';
 
@@ -33,7 +33,7 @@ function slugify(input: string): string {
 }
 
 @Controller('admin/main-website/policies')
-@UseGuards(SessionAuthGuard, CsrfGuard, PermissionsGuard)
+@UseGuards(SessionAuthGuard, CsrfGuard, PermissionsGuard, SuperAdminGuard)
 export class MainWebsiteAdminController {
   constructor(
     private readonly prisma: PrismaService,

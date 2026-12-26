@@ -33,6 +33,8 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { StorageService } from '../storage/storage.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
+import { assertJournalAccess } from '../auth/guards';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 
 export interface IssueValidationResult {
   valid: boolean;
@@ -55,6 +57,7 @@ export class IssuesController {
     private readonly storage: StorageService,
     private readonly revalidation: RevalidationService,
     private readonly config: ConfigService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   private getApiBaseUrl(): string {
@@ -191,6 +194,10 @@ export class IssuesController {
         _count: { select: { issueArticles: true } },
       },
     });
+    const reviewMap = await this.supervisory.getLatestReviewMap(
+      'ISSUE',
+      issues.map((i) => i.id),
+    );
     return {
       data: issues.map((i) => ({
         id: i.id,
@@ -216,6 +223,7 @@ export class IssuesController {
         archivedAt: i.archivedAt?.toISOString() ?? null,
         articleCount: i._count.issueArticles,
         updatedAt: i.updatedAt.toISOString(),
+        supervisoryReview: reviewMap.get(i.id) ?? null,
       })),
     };
   }
@@ -307,8 +315,15 @@ export class IssuesController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    this.supervisory.assertRoutineOrEmergency(
+      actor,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create an issue',
+    );
     const volume = await this.prisma.volume.findUnique({ where: { id: body.volumeId } });
     if (!volume) throw new NotFoundException('Selected volume not found');
+    const effJournalId = body.journalId ?? volume.journalId;
+    if (effJournalId) assertJournalAccess(actor, effJournalId);
 
     if (body.journalId && volume.journalId && body.journalId !== volume.journalId) {
       throw new BadRequestException('Cross-journal mismatch: selected volume belongs to a different journal.');
@@ -602,6 +617,18 @@ export class IssuesController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const preIssue = await this.prisma.issue.findUnique({
+      where: { id },
+      select: { journalId: true },
+    });
+    if (!preIssue) throw new NotFoundException('Issue not found.');
+    await this.supervisory.assertApprovedForPublish(
+      actor,
+      preIssue.journalId,
+      'ISSUE',
+      id,
+      req.headers['x-emergency-intervention'] as string | undefined,
+    );
     const validation = await this.runIssueValidation(id);
     if (!validation.valid) {
       throw new BadRequestException({

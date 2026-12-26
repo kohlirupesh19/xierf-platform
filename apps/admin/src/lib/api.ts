@@ -1,5 +1,7 @@
 'use client';
 
+import { getActiveDevRole, isDevAuthDisabledClient } from './portal-mode';
+
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(
   /\/$/,
   '',
@@ -42,6 +44,9 @@ export async function apiRequest<T>(
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && inMemoryCsrfToken) {
     headers.set('X-CSRF-Token', inMemoryCsrfToken);
+  }
+  if (isDevAuthDisabledClient() && !headers.has('X-Dev-Portal-Role')) {
+    headers.set('X-Dev-Portal-Role', getActiveDevRole());
   }
 
   const res = await fetch(`${API_URL}/api${path}`, {

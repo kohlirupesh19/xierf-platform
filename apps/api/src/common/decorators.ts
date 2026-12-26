@@ -13,9 +13,25 @@ export const RequirePermissions = (...permissions: PermissionCode[]) =>
 export interface RequestAdminContext {
   id: string;
   email: string;
+  username?: string | null;
   fullName: string;
   isActive: boolean;
+  emailVerified: boolean;
+  accountStatus:
+    | 'ACTIVE'
+    | 'INVITED'
+    | 'PENDING_VERIFICATION'
+    | 'EMAIL_VERIFIED'
+    | 'PENDING_APPROVAL'
+    | 'SUSPENDED'
+    | 'DEACTIVATED'
+    | 'LOCKED'
+    | 'RECOVERY_PENDING';
+  preferredMfaMethod: 'EMAIL_OTP' | 'TOTP' | 'WEBAUTHN' | null;
+  mustChangePassword: boolean;
+  requireMfaReenroll: boolean;
   twoFactorEnabled: boolean;
+  mfaRequired: boolean;
   roles: string[];
   permissions: string[];
   assignedJournalIds?: string[];

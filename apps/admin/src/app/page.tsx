@@ -113,29 +113,26 @@ export default function AdminOverviewPage() {
       {/* Quick Actions */}
       <section className="mt-6 rounded border border-border-hairline bg-white p-5">
         <h2 className="border-b border-border-hairline pb-2 text-sm font-bold text-navy-900">
-          Quick Actions
+          Main Website CMS &amp; Supervision Shortcuts
         </h2>
         <div className="mt-4 flex flex-wrap gap-2.5 text-xs font-semibold">
-          <Link href="/journals" className="rounded bg-navy-900 px-3.5 py-2 text-white hover:bg-navy-800">
-            Manage 12+ Journals
+          <Link href="/pages" className="rounded bg-navy-900 px-3.5 py-2 text-white hover:bg-navy-800">
+            Main Site Policies
           </Link>
-          <Link href="/journals/new" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Add New Journal
+          <Link href="/blogs" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
+            Blogs &amp; News
           </Link>
-          <Link href="/volumes" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Create Volume
+          <Link href="/announcements" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
+            Publisher Announcements
           </Link>
-          <Link href="/issues" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Create Issue
+          <Link href="/media" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
+            Media Library
           </Link>
-          <Link href="/articles/new" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Add Article
+          <Link href="/publisher-settings" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
+            Branding &amp; Settings
           </Link>
-          <Link href="/calls-for-papers" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            New Call for Papers
-          </Link>
-          <Link href="/special-issues" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            New Special Issue
+          <Link href="/platform-admin/reviews" className="rounded border border-gold-500 bg-amber-50 px-3.5 py-2 text-navy-900 hover:bg-amber-100">
+            Supervisory Review Center
           </Link>
         </div>
       </section>

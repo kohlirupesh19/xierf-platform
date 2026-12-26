@@ -1,16 +1,5 @@
-import {
-  BadRequestException,
-  Body,
-  ConflictException,
-  Controller,
-  Delete,
-  Get,
-  NotFoundException,
-  Param,
-  Patch,
-  Post,
-  Req,
-} from '@nestjs/common';
+import { Controller, Delete, Get, NotFoundException, Param, Patch, Post, Req, UseGuards, BadRequestException, Body, ConflictException } from '@nestjs/common';
+import { SuperAdminGuard } from '../auth/guards';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS } from '@ijfma/shared-types';
@@ -61,6 +50,7 @@ const createBlogSchema = z.object({
 const updateBlogSchema = createBlogSchema.partial();
 
 @Controller('admin/blogs')
+@UseGuards(SuperAdminGuard)
 @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_MANAGE)
 export class BlogsAdminController {
   constructor(

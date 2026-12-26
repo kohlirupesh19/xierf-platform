@@ -101,17 +101,110 @@ export function generateTotpCode(base32Secret: string, timestampMs = Date.now(),
 }
 
 export function verifyTotpCode(base32Secret: string, candidate: string, windowSteps = 1): boolean {
-  const normalized = candidate.trim();
-  if (!/^\d{6}$/.test(normalized)) return false;
-  const now = Date.now();
-  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const expected = generateTotpCode(base32Secret, now + delta * 30_000);
-    if (timingSafeEqualString(expected, normalized)) return true;
-  }
-  return false;
+  return verifyTotpCodeWithStep(base32Secret, candidate, windowSteps) !== null;
 }
 
-export function buildOtpAuthUri(email: string, secret: string, issuer = 'IJFMA Admin'): string {
+/**
+ * Returns the matched 30-second TOTP time step (BigInt) so callers can reject
+ * replayed codes within the same time window, or null when invalid.
+ */
+export function verifyTotpCodeWithStep(
+  base32Secret: string,
+  candidate: string,
+  windowSteps = 1,
+  lastUsedStep?: bigint | null,
+  timestampMs = Date.now(),
+): bigint | null {
+  const normalized = candidate.trim();
+  if (!/^\d{6}$/.test(normalized)) return null;
+  const currentStep = Math.floor(timestampMs / 1000 / 30);
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const step = BigInt(currentStep + delta);
+    if (lastUsedStep !== null && lastUsedStep !== undefined && step <= lastUsedStep) {
+      continue;
+    }
+    const expected = generateTotpCode(base32Secret, (currentStep + delta) * 30_000);
+    if (timingSafeEqualString(expected, normalized)) return step;
+  }
+  return null;
+}
+
+/**
+ * Generates a cryptographically secure numeric OTP using crypto.randomInt
+ * (rejection-sampled internally; zero modulo bias).
+ */
+export function generateNumericOtp(length = 6): string {
+  const safeLen = Math.min(8, Math.max(6, Math.floor(length)));
+  let code = '';
+  for (let i = 0; i < safeLen; i++) {
+    code += String(crypto.randomInt(0, 10));
+  }
+  return code;
+}
+
+export function hashOtp(code: string, salt: string, pepper = ''): string {
+  return crypto
+    .createHmac('sha256', `${pepper}:${salt}`)
+    .update(code.trim())
+    .digest('hex');
+}
+
+export function verifyOtpHash(code: string, salt: string, expectedHash: string, pepper = ''): boolean {
+  const computed = hashOtp(code, salt, pepper);
+  return timingSafeEqualString(computed, expectedHash);
+}
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRecoveryCodes(count = 10): string[] {
+  const codes: string[] = [];
+  for (let i = 0; i < count; i++) {
+    let raw = '';
+    for (let j = 0; j < 10; j++) {
+      raw += RECOVERY_ALPHABET[crypto.randomInt(0, RECOVERY_ALPHABET.length)];
+    }
+    codes.push(`${raw.slice(0, 5)}-${raw.slice(5)}`);
+  }
+  return codes;
+}
+
+export function normalizeRecoveryCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function hashRecoveryCode(code: string, pepper = ''): string {
+  return crypto
+    .createHmac('sha256', pepper || 'xierf-recovery-code')
+    .update(normalizeRecoveryCode(code))
+    .digest('hex');
+}
+
+export function describeUserAgent(ua: string | null | undefined): string {
+  if (!ua) return 'Unknown device';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Chrome\//.test(ua) && !/Edg\//.test(ua)
+      ? 'Chrome'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Safari\//.test(ua) && !/Chrome\//.test(ua)
+          ? 'Safari'
+          : 'Browser';
+  const os = /Windows/.test(ua)
+    ? 'Windows'
+    : /Macintosh|Mac OS X/.test(ua)
+      ? 'macOS'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /iPhone|iPad|iOS/.test(ua)
+          ? 'iOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : 'Unknown OS';
+  return `${browser} on ${os}`;
+}
+
+export function buildOtpAuthUri(email: string, secret: string, issuer = 'XIERF Dashboard'): string {
   const label = encodeURIComponent(`${issuer}:${email}`);
   return `otpauth://totp/${label}?secret=${encodeURIComponent(secret)}&issuer=${encodeURIComponent(issuer)}&digits=6&period=30`;
 }
@@ -196,7 +289,7 @@ export function isValidSafeStorageKey(storageKey: string): boolean {
 }
 
 export function redactSensitiveMetadata(meta: Record<string, unknown>): Record<string, unknown> {
-  const blocked = /(password|token|secret|cookie|authorization|totp|hash)/i;
+  const blocked = /(password|token|secret|cookie|authorization|totp|otp|recovery|hash|challenge)/i;
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {
     if (blocked.test(key)) {

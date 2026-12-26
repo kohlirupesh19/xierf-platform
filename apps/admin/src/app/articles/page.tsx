@@ -12,6 +12,7 @@ import { FilePlus2, Pencil, Search } from 'lucide-react';
 import { ARTICLE_TYPE_LABELS, type ArticleType } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
 import { useJournal } from '@/components/JournalContext';
+import { useAuth } from '@/components/AuthContext';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiRequest, formatDateTime } from '@/lib/api';
 
@@ -33,6 +34,11 @@ interface ArticleRow {
 const colHelper = createColumnHelper<ArticleRow>();
 
 export default function ArticlesPage() {
+  const { user } = useAuth();
+  const isSuperOnly = Boolean(
+    user?.roles.includes('SUPER_ADMIN') &&
+      !user.roles.some((r) => ['CHIEF_EDITOR', 'EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r)),
+  );
   const { selectedJournalId } = useJournal();
   const [rows, setRows] = useState<ArticleRow[]>([]);
   const [q, setQ] = useState('');
@@ -130,14 +136,25 @@ export default function ArticlesPage() {
 
   return (
     <DashboardShell
-      title="Article Management"
-      breadcrumb="Publishing"
+      title={isSuperOnly ? 'Article Review & Supervision' : 'Article Management'}
+      breadcrumb={isSuperOnly ? 'Journal Supervision' : 'Publishing'}
       actions={
-        <Link href="/articles/new" className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-navy-800">
-          <FilePlus2 className="h-4 w-4" /> New Article
-        </Link>
+        isSuperOnly ? (
+          <Link href="/platform-admin/publications" className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-navy-800">
+            Open Volumes &amp; Articles
+          </Link>
+        ) : (
+          <Link href="/articles/new" className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-navy-800">
+            <FilePlus2 className="h-4 w-4" /> New Article
+          </Link>
+        )
       }
     >
+      {isSuperOnly && (
+        <div className="mb-4 rounded-md border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
+          Supervisory mode: Routine article creation and editing belong to each journal&apos;s Chief Editor and Editors. Inspect articles here or review &amp; approve them in <strong>Volumes &amp; Articles</strong>.
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded border border-border-hairline bg-white p-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />

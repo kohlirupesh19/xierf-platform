@@ -2,12 +2,12 @@ import { Module } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { CsrfGuard, PermissionsGuard, SessionAuthGuard } from './guards';
-import { OidcController } from './oidc.controller';
-import { OidcService } from './oidc.service';
+import { PortalAuthController } from './portal.controller';
+import { PortalAuthService } from './portal.service';
 
 @Module({
-  controllers: [AuthController, OidcController],
-  providers: [AuthService, OidcService, SessionAuthGuard, CsrfGuard, PermissionsGuard],
-  exports: [AuthService, OidcService, SessionAuthGuard, CsrfGuard, PermissionsGuard],
+  controllers: [AuthController, PortalAuthController],
+  providers: [AuthService, PortalAuthService, SessionAuthGuard, CsrfGuard, PermissionsGuard],
+  exports: [AuthService, PortalAuthService, SessionAuthGuard, CsrfGuard, PermissionsGuard],
 })
 export class AuthModule {}

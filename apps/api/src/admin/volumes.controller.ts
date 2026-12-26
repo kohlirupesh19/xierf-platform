@@ -25,6 +25,8 @@ import { ZodValidationPipe } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
+import { assertJournalAccess } from '../auth/guards';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 
 @Controller('admin/volumes')
 @RequirePermissions(PERMISSIONS.VOLUMES_MANAGE)
@@ -33,6 +35,7 @@ export class VolumesController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   private getApiBaseUrl(): string {
@@ -50,6 +53,10 @@ export class VolumesController {
         _count: { select: { issues: true, articles: true } },
       },
     });
+    const reviewMap = await this.supervisory.getLatestReviewMap(
+      'VOLUME',
+      volumes.map((v) => v.id),
+    );
     return {
       data: volumes.map((v) => ({
         ...v,
@@ -61,6 +68,7 @@ export class VolumesController {
         updatedAt: v.updatedAt.toISOString(),
         issueCount: v._count.issues,
         articleCount: v._count.articles,
+        supervisoryReview: reviewMap.get(v.id) ?? null,
       })),
     };
   }
@@ -106,6 +114,12 @@ export class VolumesController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const emergency = this.supervisory.assertRoutineOrEmergency(
+      actor,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create a volume',
+    );
+    if (body.journalId) assertJournalAccess(actor, body.journalId);
     const dup = await this.prisma.volume.findFirst({
       where: {
         volumeNumber: body.volumeNumber,
@@ -136,12 +150,26 @@ export class VolumesController {
     await this.audit.log({
       actorId: actor.id,
       actorEmail: actor.email,
-      action: 'volume.created',
+      action: emergency.isEmergency ? 'volume.emergency_created' : 'volume.created',
       resourceType: 'volume',
       resourceId: created.id,
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
-      metadata: { volumeNumber: created.volumeNumber, publicationYear: created.publicationYear },
+      metadata: {
+        volumeNumber: created.volumeNumber,
+        publicationYear: created.publicationYear,
+        emergencyReason: emergency.reason,
+      },
+    });
+
+    await this.supervisory.logActivity({
+      journalId: created.journalId,
+      actor,
+      resourceType: 'VOLUME',
+      resourceId: created.id,
+      resourceTitle: created.title ? `Volume ${created.volumeNumber}: ${created.title}` : `Volume ${created.volumeNumber} (${created.publicationYear})`,
+      action: emergency.isEmergency ? 'volume.emergency_created' : 'volume.created',
+      summary: `Volume ${created.volumeNumber} (${created.publicationYear}) created${emergency.isEmergency ? ` [EMERGENCY: ${emergency.reason}]` : ''}`,
     });
 
     return created;
@@ -157,6 +185,22 @@ export class VolumesController {
   ) {
     const existing = await this.prisma.volume.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Volume not found');
+    this.supervisory.assertRoutineOrEmergency(
+      actor,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'modify a volume',
+    );
+    if (existing.journalId) assertJournalAccess(actor, existing.journalId);
+
+    if (body.status === 'ACTIVE' && existing.status !== 'ACTIVE') {
+      await this.supervisory.assertApprovedForPublish(
+        actor,
+        existing.journalId,
+        'VOLUME',
+        id,
+        req.headers['x-emergency-intervention'] as string | undefined,
+      );
+    }
 
     const updated = await this.prisma.volume.update({
       where: { id },
@@ -191,6 +235,16 @@ export class VolumesController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { fields: Object.keys(body) },
+    });
+
+    await this.supervisory.logActivity({
+      journalId: updated.journalId,
+      actor,
+      resourceType: 'VOLUME',
+      resourceId: updated.id,
+      resourceTitle: updated.title ? `Volume ${updated.volumeNumber}: ${updated.title}` : `Volume ${updated.volumeNumber} (${updated.publicationYear})`,
+      action: 'volume.updated',
+      summary: `Updated volume fields: ${Object.keys(body).join(', ')}`,
     });
 
     return updated;

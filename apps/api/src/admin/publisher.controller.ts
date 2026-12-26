@@ -26,7 +26,8 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
-import { CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
+import { assertJournalAccess, CsrfGuard, PermissionsGuard, SessionAuthGuard, SuperAdminGuard } from '../auth/guards';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 import { CurrentAdmin, RequirePermissions } from '../common/decorators';
 import { validateWithZod } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
@@ -61,6 +62,7 @@ export class PublisherAdminController {
   }
 
   @Patch()
+  @UseGuards(SuperAdminGuard)
   @RequirePermissions(PERMISSIONS.PUBLISHER_MANAGE)
   async updatePublisher(
     @Body() body: unknown,
@@ -85,6 +87,7 @@ export class PublisherAdminController {
   }
 
   @Get('overview')
+  @UseGuards(SuperAdminGuard)
   @RequirePermissions(PERMISSIONS.SETTINGS_READ)
   async getOverview(@Query('journalId') journalId?: string) {
     const now = new Date();
@@ -147,6 +150,7 @@ export class SpecialIssuesAdminController {
     private readonly audit: AuditService,
     private readonly revalidation: RevalidationService,
     private readonly config: ConfigService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   private mediaUrl(id?: string | null) {
@@ -168,10 +172,15 @@ export class SpecialIssuesAdminController {
         banner: { select: { id: true, storageKey: true } },
       },
     });
+    const reviewMap = await this.supervisory.getLatestReviewMap(
+      'SPECIAL_ISSUE',
+      rows.map((r) => r.id),
+    );
     return {
       data: rows.map((r) => ({
         ...r,
         bannerUrl: this.mediaUrl(r.banner?.id),
+        supervisoryReview: reviewMap.get(r.id) ?? null,
       })),
     };
   }
@@ -180,10 +189,16 @@ export class SpecialIssuesAdminController {
   @RequirePermissions(PERMISSIONS.SPECIAL_ISSUES_MANAGE)
   async create(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: { id: string; email: string; roles: string[]; assignedJournalIds?: string[] },
     @Req() req: Request,
   ) {
+    this.supervisory.assertRoutineOrEmergency(
+      admin as never,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create a special issue',
+    );
     const data = validateWithZod(createSpecialIssueSchema, body);
+    assertJournalAccess(admin as never, data.journalId);
     const conflict = await this.prisma.specialIssue.findUnique({ where: { slug: data.slug } });
     if (conflict) throw new ConflictException('Special issue slug already exists');
 
@@ -287,6 +302,7 @@ export class CallsForPapersAdminController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly revalidation: RevalidationService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   @Get()
@@ -302,17 +318,32 @@ export class CallsForPapersAdminController {
         journal: { select: { id: true, name: true, acronym: true, slug: true } },
       },
     });
-    return { data: rows };
+    const reviewMap = await this.supervisory.getLatestReviewMap(
+      'CALL_FOR_PAPERS',
+      rows.map((r) => r.id),
+    );
+    return {
+      data: rows.map((r) => ({
+        ...r,
+        supervisoryReview: reviewMap.get(r.id) ?? null,
+      })),
+    };
   }
 
   @Post()
   @RequirePermissions(PERMISSIONS.CALLS_MANAGE)
   async create(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: { id: string; email: string; roles: string[]; assignedJournalIds?: string[] },
     @Req() req: Request,
   ) {
+    this.supervisory.assertRoutineOrEmergency(
+      admin as never,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create a call for papers',
+    );
     const data = validateWithZod(createCallForPapersSchema, body);
+    if (data.journalId) assertJournalAccess(admin as never, data.journalId);
     const conflict = await this.prisma.callForPapers.findUnique({ where: { slug: data.slug } });
     if (conflict) throw new ConflictException('Call for papers slug already exists');
 

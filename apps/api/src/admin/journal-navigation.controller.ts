@@ -18,8 +18,9 @@ import { PERMISSIONS } from '@ijfma/shared-types';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
-import { CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
-import { CurrentAdmin, RequirePermissions } from '../common/decorators';
+import { assertJournalSetupAccess, CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
+import { CurrentAdmin, type RequestAdminContext } from '../common/decorators';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 
 const VALID_ITEM_TYPES = new Set(['HOME', 'SYSTEM_ROUTE', 'PAGE', 'DROPDOWN', 'EXTERNAL_URL']);
 
@@ -42,6 +43,7 @@ export class JournalNavigationController {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly revalidation: RevalidationService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   private async ensureJournal(journalId: string) {
@@ -80,8 +82,11 @@ export class JournalNavigationController {
   }
 
   @Get('navigation')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
-  async getNavigation(@Param('journalId', ParseUUIDPipe) journalId: string) {
+  async getNavigation(
+    @Param('journalId', ParseUUIDPipe) journalId: string,
+    @CurrentAdmin() admin: RequestAdminContext,
+  ) {
+    assertJournalSetupAccess(admin, journalId);
     const journal = await this.ensureJournal(journalId);
     const [items, pageCounts] = await Promise.all([
       this.prisma.journalNavItem.findMany({
@@ -105,12 +110,17 @@ export class JournalNavigationController {
   }
 
   @Post('navigation/seed-defaults')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async seedDefaults(
     @Param('journalId', ParseUUIDPipe) journalId: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'modify journal navigation',
+    );
     const journal = await this.ensureJournal(journalId);
     const existingCount = await this.prisma.journalNavItem.count({ where: { journalId } });
     if (existingCount > 0) {
@@ -120,12 +130,17 @@ export class JournalNavigationController {
   }
 
   @Post('navigation/resync-defaults')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async resyncDefaults(
     @Param('journalId', ParseUUIDPipe) journalId: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'reset journal navigation',
+    );
     const journal = await this.ensureJournal(journalId);
     await this.prisma.journalNavItem.deleteMany({ where: { journalId } });
     return this.buildDefaultTree(journal, admin, req);
@@ -252,7 +267,6 @@ export class JournalNavigationController {
   }
 
   @Post('navigation')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async createItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Body()
@@ -266,9 +280,15 @@ export class JournalNavigationController {
       isVisible?: boolean;
       openInNewTab?: boolean;
     },
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create journal navigation items',
+    );
     const journal = await this.ensureJournal(journalId);
     const label = (body.label || '').trim();
     if (!label) throw new BadRequestException('Navigation label is required.');
@@ -315,13 +335,18 @@ export class JournalNavigationController {
   }
 
   @Patch('navigation/reorder')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async reorder(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Body() body: { items: Array<{ id: string; displayOrder: number; parentId?: string | null }> },
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'reorder journal navigation',
+    );
     const journal = await this.ensureJournal(journalId);
     if (!Array.isArray(body?.items) || body.items.length === 0) {
       throw new BadRequestException('Items array is required.');
@@ -355,7 +380,6 @@ export class JournalNavigationController {
   }
 
   @Patch('navigation/:itemId')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async updateItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
@@ -370,9 +394,15 @@ export class JournalNavigationController {
       isVisible?: boolean;
       openInNewTab?: boolean;
     },
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'update journal navigation',
+    );
     const journal = await this.ensureJournal(journalId);
     const existing = await this.prisma.journalNavItem.findFirst({
       where: { id: itemId, journalId },
@@ -425,15 +455,20 @@ export class JournalNavigationController {
   }
 
   @Delete('navigation/:itemId')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async deleteItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
     @Body()
     body: { reassignToHeadingId?: string | null; unassignToDraft?: boolean } | undefined,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'delete journal navigation items',
+    );
     const journal = await this.ensureJournal(journalId);
     const existing = await this.prisma.journalNavItem.findFirst({
       where: { id: itemId, journalId },
@@ -487,7 +522,6 @@ export class JournalNavigationController {
   }
 
   @Put('footer-config')
-  @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async saveFooterConfig(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Body()
@@ -495,9 +529,15 @@ export class JournalNavigationController {
       copyrightText?: string | null;
       customLinks?: Array<{ label: string; url: string; openInNewTab?: boolean }>;
     },
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(
+      admin,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'update journal footer configuration',
+    );
     const journal = await this.ensureJournal(journalId);
     const safeLinks = Array.isArray(body.customLinks)
       ? body.customLinks

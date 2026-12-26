@@ -10,7 +10,9 @@ import {
   Post,
   Query,
   Req,
+  UseGuards,
 } from '@nestjs/common';
+import { assertSuperAdmin, SuperAdminGuard } from '../auth/guards';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
@@ -289,6 +291,7 @@ export class EditorialBoardController {
 // --- CMS Pages ---
 
 @Controller('admin/pages')
+@UseGuards(SuperAdminGuard)
 @RequirePermissions(PERMISSIONS.PAGES_MANAGE)
 export class PagesController {
   constructor(
@@ -411,6 +414,7 @@ export class PagesController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertSuperAdmin(actor);
     const page = await this.prisma.journalPage.findUnique({ where: { id } });
     if (!page) throw new NotFoundException('Page not found');
     await this.prisma.journalPage.delete({ where: { id } });
@@ -477,6 +481,7 @@ export class AnnouncementsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertSuperAdmin(actor);
     const created = await this.prisma.announcement.create({
       data: {
         type: body.type as 'CALL_FOR_PAPERS' | 'NEW_ISSUE_PUBLISHED' | 'SPECIAL_ISSUE' | 'CONFERENCE_WORKSHOP' | 'EDITORIAL_ANNOUNCEMENT' | 'SUBMISSION_DEADLINE',
@@ -512,6 +517,7 @@ export class AnnouncementsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertSuperAdmin(actor);
     const updated = await this.prisma.announcement.update({
       where: { id },
       data: {
@@ -545,6 +551,7 @@ export class AnnouncementsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertSuperAdmin(actor);
     await this.prisma.announcement.delete({ where: { id } });
     await this.audit.log({
       actorId: actor.id,
@@ -590,6 +597,7 @@ export class SettingsController {
   }
 
   @Patch()
+  @UseGuards(SuperAdminGuard)
   @RequirePermissions(PERMISSIONS.SETTINGS_UPDATE)
   async updateSettings(
     @Body(new ZodValidationPipe(updateJournalSettingsSchema))

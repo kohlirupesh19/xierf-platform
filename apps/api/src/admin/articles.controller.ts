@@ -28,6 +28,8 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { StorageService } from '../storage/storage.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
+import { assertJournalAccess } from '../auth/guards';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 
 @Controller('admin/articles')
 @RequirePermissions(PERMISSIONS.ARTICLES_MANAGE)
@@ -38,6 +40,7 @@ export class ArticlesController {
     private readonly storage: StorageService,
     private readonly revalidation: RevalidationService,
     private readonly config: ConfigService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   private getApiBaseUrl(): string {
@@ -92,6 +95,10 @@ export class ArticlesController {
       }),
     ]);
 
+    const reviewMap = await this.supervisory.getLatestReviewMap(
+      'ARTICLE',
+      items.map((a) => a.id),
+    );
     return {
       data: items.map((a) => ({
         id: a.id,
@@ -112,6 +119,7 @@ export class ArticlesController {
         hasPdf: a.articleFiles.length > 0,
         pdfUrl: a.articleFiles[0] ? buildPublicMediaUrl(base, a.articleFiles[0].mediaFileId) : null,
         updatedAt: a.updatedAt.toISOString(),
+        supervisoryReview: reviewMap.get(a.id) ?? null,
       })),
       meta: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
     };
@@ -253,6 +261,12 @@ export class ArticlesController {
       }
       if (!resolvedJournalId && iss.journalId) resolvedJournalId = iss.journalId;
     }
+    this.supervisory.assertRoutineOrEmergency(
+      actor,
+      req.headers['x-emergency-intervention'] as string | undefined,
+      'create an article record',
+    );
+    if (resolvedJournalId) assertJournalAccess(actor, resolvedJournalId);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const article = await tx.article.create({
@@ -597,6 +611,13 @@ export class ArticlesController {
       },
     });
     if (!article) throw new NotFoundException('Article not found');
+    await this.supervisory.assertApprovedForPublish(
+      actor,
+      article.journalId,
+      'ARTICLE',
+      id,
+      req.headers['x-emergency-intervention'] as string | undefined,
+    );
     if (article.articleAuthors.length === 0) {
       throw new BadRequestException('Cannot publish an article without at least one author.');
     }

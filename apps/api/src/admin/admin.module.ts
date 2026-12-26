@@ -18,10 +18,15 @@ import { JournalsController } from './journals.controller';
 import { MainWebsiteAdminController } from './main-website.controller';
 import { MediaController } from './media.controller';
 import {
+  JournalAnalyticsController,
+  PlatformGovernanceController,
+} from './platform-governance.controller';
+import {
   CallsForPapersAdminController,
   PublisherAdminController,
   SpecialIssuesAdminController,
 } from './publisher.controller';
+import { SecurityController } from './security.controller';
 import { SyncController } from './sync.controller';
 import { VolumesController } from './volumes.controller';
 
@@ -45,7 +50,10 @@ import { VolumesController } from './volumes.controller';
     BlogsAdminController,
     SettingsController,
     MediaController,
+    PlatformGovernanceController,
+    JournalAnalyticsController,
     AuditController,
+    SecurityController,
     SyncController,
   ],
   providers: [PreviewTokenService],

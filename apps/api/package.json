@@ -8,7 +8,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "provision-admin": "tsx src/scripts/provision-admin.ts",
-    "test": "node --test dist/common/security.test.js dist/auth/oidc.test.js"
+    "test": "node --test dist/common/security.test.js dist/auth/internal-auth.test.js dist/editorial/workflow.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.758.0",

@@ -74,6 +74,27 @@ export const optionalDateStringSchema = z
   ])
   .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
 
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password1234',
+  'password1234!',
+  'password@123',
+  'admin1234567',
+  'admin@123456',
+  'welcome12345',
+  'welcome@1234',
+  'qwerty123456',
+  'letmein12345',
+  'changeme1234',
+  'changeme@123',
+  '123456789012',
+  'xierf@123456',
+  'xierf1234567',
+  'ijfma@123456',
+  'password!2024',
+  'password!2025',
+  'password!2026',
+]);
+
 export const passwordSchema = z
   .string()
   .min(12, 'Password must be at least 12 characters long')
@@ -81,18 +102,154 @@ export const passwordSchema = z
   .regex(/[a-z]/, 'Password must include at least one lowercase letter')
   .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
   .regex(/[0-9]/, 'Password must include at least one number')
-  .regex(/[^A-Za-z0-9]/, 'Password must include at least one special character');
+  .regex(/[^A-Za-z0-9]/, 'Password must include at least one special character')
+  .refine(
+    (pw) => !COMMON_WEAK_PASSWORDS.has(pw.toLowerCase()),
+    'This password is too common. Choose a unique passphrase.',
+  );
+
+export const ALL_ROLE_ENUM = z.enum([
+  'SUPER_ADMIN',
+  'PUBLISHER_ADMIN',
+  'JOURNAL_ADMIN',
+  'CHIEF_EDITOR',
+  'MANAGING_EDITOR',
+  'EDITOR',
+  'EDITORIAL_BOARD',
+  'CONTENT_ADMIN',
+  'CONTENT_EDITOR',
+  'READ_ONLY_AUDITOR',
+  'REVIEWER',
+  'AUTHOR',
+]);
+
+export const SELF_REGISTER_ROLE_ENUM = z.enum(['AUTHOR', 'REVIEWER']);
+
+export const selfRegisterSchema = z.object({
+  role: SELF_REGISTER_ROLE_ENUM,
+  fullName: z.string().trim().min(2, 'Full name is required').max(140),
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, and hyphens')
+    .toLowerCase()
+    .optional()
+    .nullable(),
+  password: passwordSchema,
+  institution: z.string().trim().max(220).optional().nullable(),
+  department: z.string().trim().max(180).optional().nullable(),
+  country: z.string().trim().max(100).optional().nullable(),
+  researchInterests: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
+  subjectAreas: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
+  orcid: z.string().trim().max(80).optional().nullable(),
+  termsAccepted: z.literal(true, {
+    errorMap: () => ({ message: 'You must accept the terms and privacy notice' }),
+  }),
+});
+
+export const createInvitationSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  fullName: z.string().trim().min(2).max(140),
+  roleName: z.enum([
+    'PUBLISHER_ADMIN',
+    'JOURNAL_ADMIN',
+    'CHIEF_EDITOR',
+    'MANAGING_EDITOR',
+    'EDITOR',
+    'EDITORIAL_BOARD',
+    'CONTENT_ADMIN',
+    'CONTENT_EDITOR',
+    'READ_ONLY_AUDITOR',
+    'REVIEWER',
+  ]),
+  designation: z.string().trim().max(120).optional().nullable(),
+  expertise: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
+  journalId: z.string().uuid().optional().nullable(),
+  permissionsOverride: z.record(z.string(), z.boolean()).optional().nullable(),
+  appointmentStart: optionalDateStringSchema,
+  appointmentEnd: optionalDateStringSchema,
+  message: z.string().trim().max(1000).optional().nullable(),
+  expiryDays: z.coerce.number().int().min(1).max(30).optional().default(7),
+});
+
+export const acceptInvitationSchema = z.object({
+  token: z.string().min(24).max(256),
+  password: passwordSchema.optional().nullable(),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .toLowerCase()
+    .optional()
+    .nullable(),
+  institution: z.string().trim().max(220).optional().nullable(),
+  country: z.string().trim().max(100).optional().nullable(),
+  orcid: z.string().trim().max(80).optional().nullable(),
+});
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2).max(140).optional(),
+  institution: z.string().trim().max(220).optional().nullable(),
+  department: z.string().trim().max(180).optional().nullable(),
+  country: z.string().trim().max(100).optional().nullable(),
+  biography: z.string().trim().max(3000).optional().nullable(),
+  researchInterests: z.array(z.string().trim().min(1).max(80)).max(25).optional(),
+  subjectAreas: z.array(z.string().trim().min(1).max(100)).max(25).optional(),
+  orcid: z.string().trim().max(80).optional().nullable(),
+  reviewerAvailable: z.boolean().optional(),
+  maxActiveReviews: z.coerce.number().int().min(1).max(20).optional(),
+});
+
+export const usernameRecoveryRequestSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+});
+
+export const usernameRecoveryVerifySchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+});
 
 // --- Auth ---
 
-export const loginSchema = z.object({
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(2, 'Enter your email or username').max(180).toLowerCase().optional(),
+    email: z.string().trim().min(2, 'Enter your email or username').max(180).toLowerCase().optional(),
+    password: z.string().min(1, 'Password is required').max(128),
+    rememberMe: z.boolean().optional().default(false),
+    totpCode: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter a 6-digit authenticator code')
+      .optional(),
+  })
+  .refine((v) => Boolean(v.identifier || v.email), {
+    message: 'Email address or username is required',
+    path: ['identifier'],
+  });
+
+export const verifyChallengeOtpSchema = z.object({
+  challengeId: z.string().uuid('Invalid verification challenge').optional(),
+  code: z.string().trim().min(6, 'Enter your verification code').max(16),
+  method: z.enum(['EMAIL_OTP', 'TOTP', 'RECOVERY_CODE']).optional(),
+});
+
+export const resendChallengeOtpSchema = z.object({
+  challengeId: z.string().uuid('Invalid verification challenge').optional(),
+});
+
+export const sendEmailVerificationSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').toLowerCase().optional(),
+});
+
+export const verifyEmailOtpSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').toLowerCase(),
-  password: z.string().min(1, 'Password is required').max(128),
-  totpCode: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'Enter a 6-digit authenticator code')
-    .optional(),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -100,7 +257,8 @@ export const forgotPasswordSchema = z.object({
 });
 
 export const resetPasswordSchema = z.object({
-  token: z.string().min(32).max(256),
+  token: z.string().min(6).max(256),
+  email: z.string().trim().email('Enter a valid email address').toLowerCase().optional(),
   newPassword: passwordSchema,
 });
 
@@ -109,22 +267,86 @@ export const changePasswordSchema = z.object({
   newPassword: passwordSchema,
 });
 
+export const mfaDisableSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required'),
+  method: z.enum(['EMAIL_OTP', 'TOTP']).optional(),
+});
+
+export const securitySettingsSchema = z.object({
+  mfaPolicyMode: z
+    .enum(['OPTIONAL', 'ALL_USERS', 'ADMINS_ONLY', 'SUPER_ADMINS_ONLY', 'SELECTED_ROLES'])
+    .optional(),
+  mfaRequiredRoles: z.array(ALL_ROLE_ENUM).max(12).optional(),
+  allowEmailOtp: z.boolean().optional(),
+  allowTotp: z.boolean().optional(),
+  otpExpirySeconds: z.coerce.number().int().min(120).max(900).optional(),
+  otpResendCooldownSeconds: z.coerce.number().int().min(30).max(300).optional(),
+  otpMaxAttempts: z.coerce.number().int().min(3).max(10).optional(),
+  maxFailedLogins: z.coerce.number().int().min(3).max(15).optional(),
+  lockoutMinutes: z.coerce.number().int().min(5).max(1440).optional(),
+  sessionIdleMinutes: z.coerce.number().int().min(5).max(480).optional(),
+  sessionAbsoluteHours: z.coerce.number().int().min(1).max(72).optional(),
+  rememberMeDays: z.coerce.number().int().min(1).max(30).optional(),
+  requireEmailVerification: z.boolean().optional(),
+  passwordHistoryCount: z.coerce.number().int().min(0).max(12).optional(),
+});
+
+export const adminSecurityUserUpdateSchema = z.object({
+  accountStatus: z
+    .enum([
+      'ACTIVE',
+      'INVITED',
+      'PENDING_VERIFICATION',
+      'EMAIL_VERIFIED',
+      'PENDING_APPROVAL',
+      'SUSPENDED',
+      'DEACTIVATED',
+      'LOCKED',
+      'RECOVERY_PENDING',
+    ])
+    .optional(),
+  emailVerified: z.boolean().optional(),
+  mustChangePassword: z.boolean().optional(),
+  requireMfaReenroll: z.boolean().optional(),
+  unlockAccount: z.boolean().optional(),
+  revokeSessions: z.boolean().optional(),
+  resetMfa: z.boolean().optional(),
+});
+
 export const createAdminUserSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, and hyphens')
+    .toLowerCase()
+    .optional()
+    .nullable(),
   fullName: z.string().trim().min(2).max(120),
   password: passwordSchema,
-  roles: z
-    .array(z.enum(['SUPER_ADMIN', 'MANAGING_EDITOR', 'EDITOR', 'CONTENT_ADMIN']))
-    .min(1, 'Assign at least one role'),
+  roles: z.array(ALL_ROLE_ENUM).min(1, 'Assign at least one role'),
+  journalIds: z.array(z.string().uuid()).max(200).optional().default([]),
+  emailVerified: z.boolean().optional(),
+  sendVerificationEmail: z.boolean().optional(),
 });
 
 export const updateAdminUserSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .toLowerCase()
+    .optional()
+    .nullable(),
   isActive: z.boolean().optional(),
-  roles: z
-    .array(z.enum(['SUPER_ADMIN', 'MANAGING_EDITOR', 'EDITOR', 'CONTENT_ADMIN']))
-    .min(1)
-    .optional(),
+  emailVerified: z.boolean().optional(),
+  accountStatus: z.enum(['ACTIVE', 'PENDING_VERIFICATION', 'SUSPENDED', 'LOCKED']).optional(),
+  roles: z.array(ALL_ROLE_ENUM).min(1).optional(),
 });
 
 // --- Volumes ---
