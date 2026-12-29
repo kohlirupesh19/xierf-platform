@@ -1,120 +1,17 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { MANUSCRIPT_STATUS_LABELS, type ManuscriptStatus } from '@ijfma/shared-types';
+import { MANUSCRIPT_STATUS_LABELS } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
 import { KpiCard, StatusBreakdownList, TrendBarChart } from '@/components/AnalyticsCharts';
-import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
+import { JournalPagesManager } from '@/components/JournalPagesManager';
 import { EditorialTasksPanel } from '@/components/EditorialTasksPanel';
 import { JournalNavigationBuilder } from '@/components/JournalNavigationBuilder';
 import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
-
-interface FeedbackReviewItem {
-  id: string;
-  referenceCode: string;
-  journal: { id: string; name: string; acronym: string };
-  resourceType: string;
-  resourceId: string;
-  resourceTitle: string;
-  currentVersion: number;
-  status: string;
-  priority: string;
-  deadline: string | null;
-  decisionReason: string | null;
-  updatedAt: string;
-  comments: Array<{
-    id: string;
-    fieldPath: string | null;
-    body: string;
-    authorRole: string;
-    authorName: string;
-    isResolved: boolean;
-    createdAt: string;
-  }>;
-}
-
-interface JournalAnalyticsPayload {
-  journal: { id: string; name: string; acronym: string; status: string };
-  kpis: {
-    totalManuscripts: number;
-    underReview: number;
-    decisionPending: number;
-    revisionRequested: number;
-    accepted: number;
-    rejected: number;
-    publishedArticles: number;
-    teamMembers: number;
-    activeReviews: number;
-    overdueReviews: number;
-    avgReviewTurnaroundDays: number | null;
-    avgTimeToFirstDecisionDays: number | null;
-  };
-  submissionsTrend: Array<{ month: string; count: number }>;
-  statusDistribution: Array<{ status: string; count: number }>;
-}
-
-interface ManuscriptRow {
-  id: string;
-  manuscriptNumber: string;
-  title: string;
-  status: ManuscriptStatus;
-  journal: { id: string; acronym: string; name: string };
-  author: { fullName: string; email: string };
-  assignedEditor: { id: string; fullName: string } | null;
-  reviewerCount: number;
-  submittedReviews: number;
-}
-
-interface JournalOption {
-  id: string;
-  name: string;
-  acronym: string;
-  slug?: string;
-  isPublic?: boolean;
-}
-
-interface TeamMember {
-  assignmentId: string;
-  userId: string;
-  roleName: string | null;
-  designation: string | null;
-  status: string;
-  isActive: boolean;
-  appointmentStart: string | null;
-  appointmentEnd: string | null;
-  permissionsOverride: Record<string, boolean> | null;
-  user: { fullName: string; email: string; institution: string | null };
-}
-
-interface OperationalProfile {
-  id: string;
-  name: string;
-  acronym: string;
-  issnPrint: string | null;
-  issnOnline: string | null;
-  status: string;
-  shortDescription: string | null;
-  fullDescription: string | null;
-  aims: string | null;
-  scope: string | null;
-  editorialEmail: string | null;
-  contactInfo: string | null;
-  submissionInstructions: string | null;
-  submissionNotice: string | null;
-}
-
-interface ReviewerPoolItem {
-  id: string;
-  fullName: string;
-  email: string;
-  institution: string | null;
-  country: string | null;
-  researchInterests: string[];
-  activeWorkload: number;
-  maxActiveReviews: number;
-}
+import type { TeamMember } from './types';
+import { useJournalWorkspace } from './useJournalWorkspace';
 
 const DESIGNATIONS = [
   'Associate Editor',
@@ -134,26 +31,25 @@ const DELEGATION_FLAGS: Array<{ key: string; label: string }> = [
   { key: 'canIssueFinalDecisions', label: 'Issue final decisions' },
 ];
 
+function SetupPlaceholder({ error }: { error: string | null }) {
+  return (
+    <p className="rounded border border-border-hairline bg-white p-8 text-center text-xs text-ink-muted">
+      {error ?? 'Loading journal setup…'}
+    </p>
+  );
+}
+
 function ChiefEditorWorkspaceInner() {
   const searchParams = useSearchParams();
   type CeTab = 'tasks' | 'manuscripts' | 'board' | 'profile' | 'pages' | 'navigation' | 'reviewers' | 'analytics' | 'feedback';
   const ALL_TABS: CeTab[] = ['tasks', 'manuscripts', 'board', 'profile', 'pages', 'navigation', 'reviewers', 'analytics', 'feedback'];
   const initialTab = (searchParams.get('tab') || 'manuscripts') as CeTab;
   const [tab, setTab] = useState<CeTab>(ALL_TABS.includes(initialTab) ? initialTab : 'manuscripts');
-  const [journalAnalytics, setJournalAnalytics] = useState<JournalAnalyticsPayload | null>(null);
-  const [feedbackItems, setFeedbackItems] = useState<FeedbackReviewItem[]>([]);
-  const [journalPages, setJournalPages] = useState<JournalPageRecord[]>([]);
-  const [journalHeadings, setJournalHeadings] = useState<Array<{ id: string; label: string }>>([]);
-  const [navMenuMap, setNavMenuMap] = useState<Record<string, string>>({});
-  const [selectedJournalMeta, setSelectedJournalMeta] = useState<{ slug: string; acronym: string; isPublic: boolean } | null>(null);
-  const [journals, setJournals] = useState<JournalOption[]>([]);
-  const [selectedJournalId, setSelectedJournalId] = useState('');
-  const [manuscripts, setManuscripts] = useState<ManuscriptRow[]>([]);
-  const [team, setTeam] = useState<TeamMember[]>([]);
-  const [pool, setPool] = useState<ReviewerPoolItem[]>([]);
-  const [poolQuery, setPoolQuery] = useState('');
-  const [profile, setProfile] = useState<OperationalProfile | null>(null);
-  const [overview, setOverview] = useState<{ totalManuscripts: number; underReview: number; decisionPending: number } | null>(null);
+  const workspace = useJournalWorkspace();
+  const {
+    journals, selectedJournalId, setSelectedJournalId, overview, manuscripts, team, pool, poolQuery, setPoolQuery,
+    profile, setProfile, setup, journalAnalytics, feedbackItems,
+  } = workspace;
 
   // Invite board member form
   const [invName, setInvName] = useState('');
@@ -180,75 +76,6 @@ function ChiefEditorWorkspaceInner() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadJournals = useCallback(async () => {
-    try {
-      const ws = await apiRequest<{
-        journalAssignments: Array<{ journalId: string; journal: JournalOption }>;
-      }>('/auth/workspaces');
-      let list = ws.journalAssignments.map((a) => a.journal);
-      if (list.length === 0) {
-        // Super Admin oversight fallback
-        const all = await apiRequest<{ data: JournalOption[] }>('/admin/journals').catch(() => ({ data: [] }));
-        list = all.data;
-      }
-      setJournals(list);
-      if (!selectedJournalId && list[0]) setSelectedJournalId(list[0].id);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load assigned journals.');
-    }
-  }, [selectedJournalId]);
-
-  const loadJournalData = useCallback(async (jId: string) => {
-    if (!jId) return;
-    try {
-      const qs = `?journalId=${encodeURIComponent(jId)}`;
-      const [ov, ms, tm, pr, pl] = await Promise.all([
-        apiRequest<{ totalManuscripts: number; underReview: number; decisionPending: number }>(`/editorial/overview${qs}`),
-        apiRequest<{ data: ManuscriptRow[] }>(`/editorial/manuscripts${qs}`),
-        apiRequest<{ data: TeamMember[] }>(`/editorial/journals/${jId}/team`),
-        apiRequest<OperationalProfile>(`/editorial/journals/${jId}/operational-profile`).catch(() => null),
-        apiRequest<{ data: ReviewerPoolItem[] }>(`/editorial/reviewers/pool${qs}${poolQuery ? `&q=${encodeURIComponent(poolQuery)}` : ''}`),
-      ]);
-      setOverview(ov);
-      setManuscripts(ms.data);
-      setTeam(tm.data);
-      setProfile(pr);
-      setPool(pl.data);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load journal workspace.');
-    }
-  }, [poolQuery]);
-
-  useEffect(() => {
-    void loadJournals();
-  }, [loadJournals]);
-
-  const loadJournalSetup = useCallback(async (jId: string) => {
-    if (!jId) return;
-    try {
-      const [jDetail, pRes, nRes] = await Promise.all([
-        apiRequest<{ slug: string; acronym: string; isPublic: boolean }>(`/admin/journals/${jId}`),
-        apiRequest<{ data: JournalPageRecord[] }>(`/admin/journals/${jId}/pages`),
-        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null; itemType: string; pageSlug: string | null }> }>(`/admin/journals/${jId}/navigation`),
-      ]);
-      setSelectedJournalMeta(jDetail);
-      setJournalPages(pRes.data || []);
-      const navRows = nRes.data || [];
-      const topHeadings = navRows.filter((n) => !n.parentId).map((n) => ({ id: n.id, label: n.label }));
-      setJournalHeadings(topHeadings);
-      const headingLabelById = new Map(topHeadings.map((h) => [h.id, h.label]));
-      const nextMap: Record<string, string> = {};
-      for (const n of navRows) {
-        if (n.itemType === 'PAGE' && n.pageSlug && n.parentId && headingLabelById.has(n.parentId)) {
-          nextMap[n.pageSlug] = headingLabelById.get(n.parentId)!;
-        }
-      }
-      setNavMenuMap(nextMap);
-    } catch {
-      // non-fatal if journal setup isn't available
-    }
-  }, []);
-
   useEffect(() => {
     const t = searchParams.get('tab');
     if (t && ['tasks', 'manuscripts', 'board', 'profile', 'pages', 'navigation', 'reviewers', 'analytics', 'feedback'].includes(t)) {
@@ -256,24 +83,16 @@ function ChiefEditorWorkspaceInner() {
     }
   }, [searchParams]);
 
-  useEffect(() => {
-    if (selectedJournalId) {
-      void loadJournalData(selectedJournalId);
-      void loadJournalSetup(selectedJournalId);
-    }
-  }, [selectedJournalId, loadJournalData, loadJournalSetup]);
-
-  useEffect(() => {
-    if (!selectedJournalId) return;
-    void apiRequest<JournalAnalyticsPayload>(`/journals/${selectedJournalId}/analytics`)
-      .then((res) => setJournalAnalytics(res))
-      .catch(() => setJournalAnalytics(null));
-    void apiRequest<{ data: FeedbackReviewItem[] }>(
-      `/supervisory/feedback?journalId=${encodeURIComponent(selectedJournalId)}`,
-    )
-      .then((res) => setFeedbackItems(res.data))
-      .catch(() => setFeedbackItems([]));
-  }, [selectedJournalId]);
+  /** Forms and pickers below refer to people and tasks of one journal, so they must not survive a switch. */
+  function handleJournalChange(journalId: string) {
+    setSelectedJournalId(journalId);
+    setPoolQuery('');
+    setBoardTaskTargetId('');
+    setReviewerTaskTargetId('');
+    setBoardWorkload({});
+    setError(null);
+    setNotice(null);
+  }
 
   async function inviteBoardMember(e: React.FormEvent) {
     e.preventDefault();
@@ -303,7 +122,7 @@ function ChiefEditorWorkspaceInner() {
       setInvEmail('');
       setInvStart('');
       setInvEnd('');
-      await loadJournalData(selectedJournalId);
+      await workspace.reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Invitation failed.');
     }
@@ -320,7 +139,7 @@ function ChiefEditorWorkspaceInner() {
         body: JSON.stringify({ permissionsOverride: next }),
       });
       setNotice(`Updated permissions for ${m.user.fullName}.`);
-      await loadJournalData(selectedJournalId);
+      await workspace.reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Permission update failed.');
     }
@@ -356,7 +175,7 @@ function ChiefEditorWorkspaceInner() {
       setRevInvEmail('');
       setRevInvExpertise('');
       setRevInvMessage('');
-      await loadJournalData(selectedJournalId);
+      await workspace.reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Reviewer invitation failed.');
     }
@@ -371,7 +190,7 @@ function ChiefEditorWorkspaceInner() {
         body: JSON.stringify({ editorId }),
       });
       setNotice('Manuscript assigned.');
-      await loadJournalData(selectedJournalId);
+      await workspace.reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Assignment failed.');
     }
@@ -410,7 +229,7 @@ function ChiefEditorWorkspaceInner() {
         journals.length > 0 ? (
           <select
             value={selectedJournalId}
-            onChange={(e) => setSelectedJournalId(e.target.value)}
+            onChange={(e) => handleJournalChange(e.target.value)}
             className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-navy-900"
           >
             {journals.map((j) => (
@@ -420,7 +239,7 @@ function ChiefEditorWorkspaceInner() {
         ) : undefined
       }
     >
-      {error && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+      {(error || workspace.error) && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error || workspace.error}</div>}
       {notice && <div role="status" className="mb-4 rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -442,7 +261,7 @@ function ChiefEditorWorkspaceInner() {
         {[
           { k: 'tasks', l: 'Tasks' },
           { k: 'manuscripts', l: `Papers (${manuscripts.length})` },
-          { k: 'pages', l: `Pages (${journalPages.length})` },
+          { k: 'pages', l: `Pages (${setup?.pages.length ?? 0})` },
           { k: 'navigation', l: 'Menu' },
           { k: 'profile', l: 'Journal Info' },
           { k: 'board', l: `Team (${team.filter((m) => m.roleName !== 'REVIEWER').length})` },
@@ -463,6 +282,7 @@ function ChiefEditorWorkspaceInner() {
 
       {tab === 'tasks' && selectedJournalId && (
         <EditorialTasksPanel
+          key={selectedJournalId}
           journalId={selectedJournalId}
           scope="board"
           preselectedUserId={boardTaskTargetId}
@@ -769,6 +589,7 @@ function ChiefEditorWorkspaceInner() {
             <div className="border-t border-border-hairline pt-6">
               <h2 className="mb-3 text-sm font-bold text-navy-900">Reviewer Tasks &amp; Assignments</h2>
               <EditorialTasksPanel
+                key={selectedJournalId}
                 journalId={selectedJournalId}
                 scope="reviewer"
                 preselectedUserId={reviewerTaskTargetId}
@@ -782,19 +603,22 @@ function ChiefEditorWorkspaceInner() {
           <div className="rounded-md border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
             Setup your assigned journal&apos;s public pages, policies, and custom content here. Super Administrators preview these pages in read-only supervisory mode and can request changes in the <strong>Publisher Feedback</strong> tab.
           </div>
-          <JournalPagesManager
-            journalId={selectedJournalId}
-            journalSlug={selectedJournalMeta?.slug || journals.find((j) => j.id === selectedJournalId)?.slug || ''}
-            journalAcronym={selectedJournalMeta?.acronym || journals.find((j) => j.id === selectedJournalId)?.acronym || ''}
-            journalIsPublic={selectedJournalMeta?.isPublic ?? false}
-            pages={journalPages}
-            headings={journalHeadings}
-            navMenuMap={navMenuMap}
-            onOpenNavigationTab={() => setTab('navigation')}
-            onReload={async () => {
-              await loadJournalSetup(selectedJournalId);
-            }}
-          />
+          {setup ? (
+            <JournalPagesManager
+              key={selectedJournalId}
+              journalId={selectedJournalId}
+              journalSlug={setup.slug}
+              journalAcronym={setup.acronym}
+              journalIsPublic={setup.isPublic}
+              pages={setup.pages}
+              headings={setup.headings}
+              navMenuMap={setup.navMenuMap}
+              onOpenNavigationTab={() => setTab('navigation')}
+              onReload={workspace.reloadSetup}
+            />
+          ) : (
+            <SetupPlaceholder error={workspace.setupError} />
+          )}
         </div>
       )}
 
@@ -803,15 +627,18 @@ function ChiefEditorWorkspaceInner() {
           <div className="rounded-md border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
             Organize your journal&apos;s main navigation headings and assign your published custom/policy pages under dropdowns.
           </div>
-          <JournalNavigationBuilder
-            journalId={selectedJournalId}
-            journalSlug={selectedJournalMeta?.slug || journals.find((j) => j.id === selectedJournalId)?.slug || ''}
-            journalAcronym={selectedJournalMeta?.acronym || journals.find((j) => j.id === selectedJournalId)?.acronym || ''}
-            pages={journalPages}
-            onChanged={async () => {
-              await loadJournalSetup(selectedJournalId);
-            }}
-          />
+          {setup ? (
+            <JournalNavigationBuilder
+              key={selectedJournalId}
+              journalId={selectedJournalId}
+              journalSlug={setup.slug}
+              journalAcronym={setup.acronym}
+              pages={setup.pages}
+              onChanged={workspace.reloadSetup}
+            />
+          ) : (
+            <SetupPlaceholder error={workspace.setupError} />
+          )}
         </div>
       )}
 

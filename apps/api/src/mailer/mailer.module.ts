@@ -2,6 +2,7 @@ import { Global, Injectable, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer, { type Transporter } from 'nodemailer';
 import {
+  escapeHtml,
   renderAccountRecoveryEmail,
   renderEditorialDecisionEmail,
   renderEditorialInvitationEmail,
@@ -29,6 +30,16 @@ export interface MailSendResult {
   sent: boolean;
   reason?: 'smtp_not_configured' | 'delivery_failed';
   error?: string;
+}
+
+const MAX_SUBJECT_LENGTH = 250;
+
+/** Journal names and titles reach the subject line, so control characters could inject mail headers. */
+export function sanitizeSubject(subject: string): string {
+  return subject
+    .replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ')
+    .trim()
+    .slice(0, MAX_SUBJECT_LENGTH);
 }
 
 @Injectable()
@@ -120,6 +131,7 @@ export class MailerService {
     purposeLabel: string,
     journalId?: string | null,
   ): Promise<MailSendResult> {
+    const subject = sanitizeSubject(rendered.subject);
     if (!this.transporter) {
       this.logger.warn(`SMTP not configured; unable to deliver ${purposeLabel} email.`);
       await this.prisma.emailDeliveryLog
@@ -127,7 +139,7 @@ export class MailerService {
           data: {
             toEmail: to,
             templateKey: purposeLabel,
-            subject: rendered.subject,
+            subject,
             journalId: journalId ?? null,
             status: 'FAILED',
             error: 'smtp_not_configured',
@@ -144,7 +156,7 @@ export class MailerService {
           from: this.fromHeader,
           replyTo: this.replyTo,
           to,
-          subject: rendered.subject,
+          subject,
           text: rendered.text,
           html: rendered.html,
         });
@@ -156,7 +168,7 @@ export class MailerService {
             data: {
               toEmail: to,
               templateKey: purposeLabel,
-              subject: rendered.subject,
+              subject,
               journalId: journalId ?? null,
               status: 'SENT',
             },
@@ -179,7 +191,7 @@ export class MailerService {
         data: {
           toEmail: to,
           templateKey: purposeLabel,
-          subject: rendered.subject,
+          subject,
           journalId: journalId ?? null,
           status: 'FAILED',
           error: lastErr?.message?.slice(0, 300) || 'delivery_failed',
@@ -216,12 +228,13 @@ export class MailerService {
   }
 
   async sendPasswordReset(to: string, resetUrl: string): Promise<boolean> {
+    const safeUrl = escapeHtml(resetUrl);
     const res = await this.dispatch(
       to,
       {
         subject: `${this.branding.applicationName} — Password Reset Request`,
         text: `Reset link (valid 30 min): ${resetUrl}`,
-        html: `<p>Use this link (valid for 30 minutes) to reset your password:</p><p><a href="${resetUrl}">${resetUrl}</a></p>`,
+        html: `<p>Use this link (valid for 30 minutes) to reset your password:</p><p><a href="${safeUrl}">${safeUrl}</a></p>`,
       },
       'password_reset_link',
     );

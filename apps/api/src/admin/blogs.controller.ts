@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, NotFoundException, Param, Patch, Post, Req, UseGuards, BadRequestException, Body, ConflictException } from '@nestjs/common';
+import { Controller, Delete, Get, NotFoundException, Param, Patch, Post, Req, UseGuards, BadRequestException, Body, ConflictException, ParseUUIDPipe } from '@nestjs/common';
 import { SuperAdminGuard } from '../auth/guards';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -75,7 +75,7 @@ export class BlogsAdminController {
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string) {
+  async getOne(@Param('id', ParseUUIDPipe) id: string) {
     const item = await this.prisma.blogPost.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Blog post not found');
     return {
@@ -131,7 +131,7 @@ export class BlogsAdminController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateBlogSchema))
     body: z.infer<typeof updateBlogSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
@@ -189,7 +189,7 @@ export class BlogsAdminController {
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {

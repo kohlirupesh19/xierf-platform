@@ -6,13 +6,14 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
   Req,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Prisma } from '@prisma/client';
+import { ArticleStatus, type Article, type Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { PERMISSIONS, slugify } from '@ijfma/shared-types';
 import { createArticleSchema, updateArticleSchema } from '@ijfma/validation';
@@ -23,12 +24,23 @@ import {
   type RequestAdminContext,
 } from '../common/decorators';
 import { ZodValidationPipe } from '../common/http';
+import { articlesByAuthor } from '../common/article-search';
+import { parseEnumFilter, parsePage } from '../common/query';
 import { buildPublicMediaUrl } from '../common/media-url';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { StorageService } from '../storage/storage.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
-import { assertJournalAccess } from '../auth/guards';
+import {
+  JOURNAL_SCOPES,
+  type JournalScope,
+  assertJournalScope,
+  assertSameJournal,
+  emergencyReasonFrom,
+  journalScopeWhere,
+  resolveOwnedJournalId,
+} from '../common/journal-scope';
+import { assertLinkablePublicMedia } from '../common/media-ownership';
 import { SupervisoryService } from '../supervisory/supervisory.service';
 
 @Controller('admin/articles')
@@ -47,8 +59,54 @@ export class ArticlesController {
     return this.config.get<string>('API_PUBLIC_URL') || `http://localhost:${this.config.get<string>('PORT') || 4000}`;
   }
 
+  /** Loads a non-deleted article and confirms the actor's role on the journal that owns it. */
+  private async loadScopedArticle(
+    id: string,
+    actor: RequestAdminContext,
+    scope: JournalScope = JOURNAL_SCOPES.ARTICLES,
+  ): Promise<Article> {
+    const article = await this.prisma.article.findFirst({ where: { id, deletedAt: null } });
+    if (!article) throw new NotFoundException('Article not found');
+    assertJournalScope(actor, article.journalId, scope);
+    return article;
+  }
+
+  private async assertPlacement(
+    journalId: string | null,
+    placement: { volumeId?: string | null; issueId?: string | null },
+  ): Promise<void> {
+    const { volumeId, issueId } = placement;
+    if (volumeId) {
+      const volume = await this.prisma.volume.findUnique({ where: { id: volumeId }, select: { journalId: true } });
+      if (!volume) throw new NotFoundException('Selected volume not found');
+      assertSameJournal(journalId, volume.journalId, 'volume');
+    }
+    if (issueId) {
+      const issue = await this.prisma.issue.findUnique({
+        where: { id: issueId },
+        select: { journalId: true, volumeId: true },
+      });
+      if (!issue) throw new NotFoundException('Selected issue not found');
+      assertSameJournal(journalId, issue.journalId, 'issue');
+      if (volumeId && issue.volumeId !== volumeId) {
+        throw new BadRequestException('The selected issue is not part of the selected volume.');
+      }
+    }
+  }
+
+  /** Uses the chosen volume or issue to work out the journal when the client did not send one. */
+  private async inferJournalId(placement: { volumeId?: string | null; issueId?: string | null }): Promise<string | null> {
+    const source = placement.issueId
+      ? await this.prisma.issue.findUnique({ where: { id: placement.issueId }, select: { journalId: true } })
+      : placement.volumeId
+        ? await this.prisma.volume.findUnique({ where: { id: placement.volumeId }, select: { journalId: true } })
+        : null;
+    return source?.journalId ?? null;
+  }
+
   @Get()
   async list(
+    @CurrentAdmin() actor: RequestAdminContext,
     @Query('q') q?: string,
     @Query('status') status?: string,
     @Query('journalId') journalId?: string,
@@ -57,21 +115,18 @@ export class ArticlesController {
     @Query('limit') limitStr?: string,
   ) {
     const base = this.getApiBaseUrl();
-    const page = Math.max(1, Number(pageStr) || 1);
-    const limit = Math.min(100, Math.max(1, Number(limitStr) || 25));
-    const where: Record<string, unknown> = { deletedAt: null };
-    if (status) where.status = status;
-    if (journalId) where.journalId = journalId;
+    const { page, limit, skip } = parsePage(pageStr, limitStr, { defaultLimit: 25, maxLimit: 100 });
+    const where: Prisma.ArticleWhereInput = {
+      deletedAt: null,
+      ...journalScopeWhere(actor, JOURNAL_SCOPES.ARTICLES, journalId),
+    };
+    where.status = parseEnumFilter(ArticleStatus, status, 'article status');
     if (unassigned === 'true') where.issueArticles = { none: {} };
     if (q && q.trim()) {
       where.OR = [
         { title: { contains: q.trim(), mode: 'insensitive' } },
         { doi: { contains: q.trim(), mode: 'insensitive' } },
-        {
-          articleAuthors: {
-            some: { author: { fullName: { contains: q.trim(), mode: 'insensitive' } } },
-          },
-        },
+        await articlesByAuthor(this.prisma, q.trim()),
       ];
     }
 
@@ -80,7 +135,7 @@ export class ArticlesController {
       this.prisma.article.findMany({
         where,
         orderBy: { updatedAt: 'desc' },
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
         include: {
           journal: { select: { id: true, name: true, acronym: true, slug: true } },
@@ -126,7 +181,8 @@ export class ArticlesController {
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string) {
+  async getOne(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() actor: RequestAdminContext) {
+    await this.loadScopedArticle(id, actor);
     const base = this.getApiBaseUrl();
     const article = await this.prisma.article.findUnique({
       where: { id },
@@ -243,30 +299,17 @@ export class ArticlesController {
     const dupSlug = await this.prisma.article.findUnique({ where: { slug: baseSlug } });
     const slug = dupSlug ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
 
-    // Cross-journal integrity validation
-    let resolvedJournalId: string | null = body.journalId ?? null;
-    if (body.volumeId) {
-      const vol = await this.prisma.volume.findUnique({ where: { id: body.volumeId }, select: { journalId: true } });
-      if (!vol) throw new NotFoundException('Selected volume not found');
-      if (resolvedJournalId && vol.journalId && resolvedJournalId !== vol.journalId) {
-        throw new BadRequestException('Cross-journal mismatch: selected volume belongs to a different journal.');
-      }
-      if (!resolvedJournalId && vol.journalId) resolvedJournalId = vol.journalId;
-    }
-    if (body.issueId) {
-      const iss = await this.prisma.issue.findUnique({ where: { id: body.issueId }, select: { journalId: true } });
-      if (!iss) throw new NotFoundException('Selected issue not found');
-      if (resolvedJournalId && iss.journalId && resolvedJournalId !== iss.journalId) {
-        throw new BadRequestException('Cross-journal mismatch: selected issue belongs to a different journal.');
-      }
-      if (!resolvedJournalId && iss.journalId) resolvedJournalId = iss.journalId;
-    }
-    this.supervisory.assertRoutineOrEmergency(
+    this.supervisory.assertRoutineOrEmergency(actor, emergencyReasonFrom(req), 'create an article record');
+    const resolvedJournalId = resolveOwnedJournalId(
       actor,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'create an article record',
+      JOURNAL_SCOPES.ARTICLES,
+      body.journalId ?? (await this.inferJournalId(body)),
     );
-    if (resolvedJournalId) assertJournalAccess(actor, resolvedJournalId);
+    await this.supervisory.assertNotRestricted(actor, resolvedJournalId, 'ARTICLE');
+    await this.assertPlacement(resolvedJournalId, body);
+    const mediaOwner = { journalIds: [resolvedJournalId] };
+    await assertLinkablePublicMedia(this.prisma, body.mainPdfId, { ...mediaOwner, kind: 'pdf' });
+    await assertLinkablePublicMedia(this.prisma, body.thumbnailImageId, { ...mediaOwner, kind: 'image' });
 
     const created = await this.prisma.$transaction(async (tx) => {
       const article = await tx.article.create({
@@ -389,28 +432,51 @@ export class ArticlesController {
       metadata: { title: created.title, slug: created.slug },
     });
 
-    return this.getOne(created.id);
+    return this.getOne(created.id, actor);
   }
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateArticleSchema))
     body: Record<string, unknown>,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const existing = await this.prisma.article.findUnique({
-      where: { id },
+    const existing = await this.prisma.article.findFirst({
+      where: { id, deletedAt: null },
       include: { articleFiles: { where: { isCurrent: true } } },
     });
     if (!existing) throw new NotFoundException('Article not found');
+    assertJournalScope(actor, existing.journalId, JOURNAL_SCOPES.ARTICLES);
+    this.supervisory.assertRoutineOrEmergency(actor, emergencyReasonFrom(req), 'modify an article');
+    await this.supervisory.assertNotRestricted(actor, existing.journalId, 'ARTICLE');
+    if (body.journalId) assertSameJournal(existing.journalId, body.journalId as string, 'journal');
+    await this.assertPlacement(existing.journalId, {
+      volumeId: body.volumeId as string | null | undefined,
+      issueId: body.issueId as string | null | undefined,
+    });
 
     const prevMainPdf = existing.articleFiles.find((f) => f.role === 'MAIN_PDF' && f.isCurrent);
     const isReplacingPdf =
       typeof body.mainPdfId === 'string' &&
       prevMainPdf &&
       body.mainPdfId !== prevMainPdf.mediaFileId;
+
+    const mediaOwner = { journalIds: existing.journalId ? [existing.journalId] : null };
+    if (body.mainPdfId !== prevMainPdf?.mediaFileId) {
+      await assertLinkablePublicMedia(this.prisma, body.mainPdfId as string | null | undefined, {
+        ...mediaOwner,
+        kind: 'pdf',
+      });
+    }
+    const currentThumbnail = existing.articleFiles.find((f) => f.role === 'THUMBNAIL');
+    if (body.thumbnailImageId !== currentThumbnail?.mediaFileId) {
+      await assertLinkablePublicMedia(this.prisma, body.thumbnailImageId as string | null | undefined, {
+        ...mediaOwner,
+        kind: 'image',
+      });
+    }
 
     if (existing.status === 'PUBLISHED' && isReplacingPdf && !body.confirmSubstantiveChange) {
       throw new BadRequestException(
@@ -584,6 +650,11 @@ export class ArticlesController {
       userAgent: req.headers['user-agent'] ?? null,
       metadata: { fields: Object.keys(body), reason: body.changeReason },
     });
+    await this.supervisory.reviewLiveChange(
+      actor,
+      { journalId: updated.journalId, type: 'ARTICLE', id, isLive: updated.status === 'PUBLISHED' },
+      'Edited while published.',
+    );
 
     if (existing.status === 'PUBLISHED') {
       await this.revalidation.revalidatePaths(
@@ -593,16 +664,20 @@ export class ArticlesController {
       );
     }
 
-    return this.getOne(id);
+    return this.getOne(id, actor);
   }
 
   @Post(':id/publish')
   @RequirePermissions(PERMISSIONS.ARTICLES_PUBLISH)
   async publish(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const scoped = await this.loadScopedArticle(id, actor, JOURNAL_SCOPES.PUBLISH);
+    if (scoped.status === 'RETRACTED') {
+      throw new ConflictException('A retracted article cannot be published again.');
+    }
     const article = await this.prisma.article.findUnique({
       where: { id },
       include: {
@@ -616,7 +691,7 @@ export class ArticlesController {
       article.journalId,
       'ARTICLE',
       id,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
     );
     if (article.articleAuthors.length === 0) {
       throw new BadRequestException('Cannot publish an article without at least one author.');
@@ -646,6 +721,11 @@ export class ArticlesController {
       ipAddress: getClientIp(req),
       userAgent: req.headers['user-agent'] ?? null,
     });
+    await this.supervisory.reviewLiveChange(
+      actor,
+      { journalId: updated.journalId, type: 'ARTICLE', id, isLive: true },
+      'Published without prior approval.',
+    );
 
     await this.revalidation.revalidatePaths(
       ['/', '/articles', '/search', `/article/${updated.slug}`],
@@ -658,10 +738,11 @@ export class ArticlesController {
   @Post(':id/unpublish')
   @RequirePermissions(PERMISSIONS.ARTICLES_PUBLISH)
   async unpublish(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    await this.loadScopedArticle(id, actor, JOURNAL_SCOPES.PUBLISH);
     const updated = await this.prisma.article.update({
       where: { id },
       data: { status: 'UNPUBLISHED', unpublishedAt: new Date() },
@@ -686,10 +767,11 @@ export class ArticlesController {
   @Post(':id/archive')
   @RequirePermissions(PERMISSIONS.ARTICLES_PUBLISH)
   async archive(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    await this.loadScopedArticle(id, actor, JOURNAL_SCOPES.PUBLISH);
     const updated = await this.prisma.article.update({
       where: { id },
       data: { status: 'ARCHIVED' },

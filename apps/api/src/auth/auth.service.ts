@@ -6,9 +6,11 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  OnModuleInit,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import crypto from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import type { MfaMethodType, MfaPolicyMode } from '@prisma/client';
 import argon2 from 'argon2';
@@ -18,6 +20,7 @@ import { MailerService } from '../mailer/mailer.module';
 import {
   buildOtpAuthUri,
   decryptSecret,
+  derivePurposeKey,
   describeUserAgent,
   encryptSecret,
   generateNumericOtp,
@@ -26,6 +29,7 @@ import {
   generateTotpSecret,
   hashOtp,
   hashRecoveryCode,
+  resolveMasterEncryptionKey,
   sha256Hex,
   verifyOtpHash,
   verifyTotpCodeWithStep,
@@ -65,8 +69,15 @@ function maskEmail(email: string): string {
   return `${visible}${'*'.repeat(Math.max(2, Math.min(6, local.length - visible.length)))}@${domain}`;
 }
 
+const MAX_CONCURRENT_ARGON2 = 12;
+
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
+  private masterKeyCache: string | null = null;
+  private dummyPasswordHashPromise: Promise<string> | null = null;
+  private activeArgonCount = 0;
+  private readonly argonWaitQueue: Array<() => void> = [];
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
@@ -74,41 +85,88 @@ export class AuthService {
     private readonly mailer: MailerService,
   ) {}
 
-  private getEncryptionKey(): string {
-    const key = this.config.get<string>('ENCRYPTION_KEY');
-    if (key && key.length >= 32) return key;
-    if (this.config.get<string>('NODE_ENV') === 'production') {
-      throw new Error('ENCRYPTION_KEY (min 32 chars) must be set in production');
-    }
-    return 'dev-only-insecure-key-do-not-use-in-production-ijfma';
+  onModuleInit(): void {
+    this.getMasterKey();
   }
 
-  private getOtpLength(): number {
+  public getMasterKey(): string {
+    if (this.masterKeyCache) return this.masterKeyCache;
+    this.masterKeyCache = resolveMasterEncryptionKey(
+      this.config.get<string>('ENCRYPTION_KEY'),
+      this.config.get<string>('NODE_ENV'),
+    );
+    return this.masterKeyCache;
+  }
+
+  public getTotpAesKey(): string {
+    return derivePurposeKey(this.getMasterKey(), 'totp-aes');
+  }
+
+  public getOtpHmacKey(): string {
+    return derivePurposeKey(this.getMasterKey(), 'otp-hmac');
+  }
+
+  public getRecoveryHmacKey(): string {
+    return derivePurposeKey(this.getMasterKey(), 'recovery-hmac');
+  }
+
+  private async withArgonSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.activeArgonCount >= MAX_CONCURRENT_ARGON2) {
+      await new Promise<void>((resolve) => this.argonWaitQueue.push(resolve));
+    }
+    this.activeArgonCount += 1;
+    try {
+      return await fn();
+    } finally {
+      this.activeArgonCount -= 1;
+      const next = this.argonWaitQueue.shift();
+      if (next) next();
+    }
+  }
+
+  private getDummyPasswordHash(): Promise<string> {
+    if (!this.dummyPasswordHashPromise) {
+      this.dummyPasswordHashPromise = argon2.hash('dummy-timing-equalizer-ijfma-secret!', {
+        type: argon2.argon2id,
+        memoryCost: 65536,
+        timeCost: 3,
+        parallelism: 4,
+      });
+    }
+    return this.dummyPasswordHashPromise;
+  }
+
+  public getOtpLength(): number {
     const configured = Number(this.config.get<string>('AUTH_OTP_LENGTH') || 6);
     return Math.max(6, Math.min(8, Number.isFinite(configured) ? configured : 6));
   }
 
   async hashPassword(password: string): Promise<string> {
-    return argon2.hash(password, {
-      type: argon2.argon2id,
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 4,
-    });
+    return this.withArgonSlot(() =>
+      argon2.hash(password, {
+        type: argon2.argon2id,
+        memoryCost: 65536,
+        timeCost: 3,
+        parallelism: 4,
+      }),
+    );
   }
 
   async verifyPassword(hash: string, password: string): Promise<boolean> {
-    try {
-      return await argon2.verify(hash, password);
-    } catch {
-      return false;
-    }
+    return this.withArgonSlot(async () => {
+      try {
+        return await argon2.verify(hash, password);
+      } catch {
+        return false;
+      }
+    });
   }
 
   getCookieConfig(rememberMe = false, rememberMeDays = 14) {
     const ttlHours = Math.max(1, Math.min(72, Number(this.config.get<string>('SESSION_TTL_HOURS') || 12)));
-    const isProd = this.config.get<string>('NODE_ENV') === 'production';
-    const secure = this.config.get<string>('COOKIE_SECURE') === 'true' || isProd;
+    const nodeEnv = (this.config.get<string>('NODE_ENV') || process.env.NODE_ENV || 'development').toLowerCase();
+    const isNonDev = nodeEnv !== 'development' && nodeEnv !== 'test';
+    const secure = this.config.get<string>('COOKIE_SECURE') === 'true' || isNonDev;
     const sameSiteRaw = (this.config.get<string>('COOKIE_SAMESITE') || 'lax').toLowerCase();
     const sameSite: 'lax' | 'strict' | 'none' =
       sameSiteRaw === 'strict' ? 'strict' : sameSiteRaw === 'none' ? 'none' : 'lax';
@@ -203,6 +261,8 @@ export class AuthService {
       email: string;
       username: string | null;
       fullName: string;
+      authenticationPolicy?: 'EMAIL_OTP_ONLY' | 'PASSWORD_REQUIRED';
+      isProtectedAccount?: boolean;
       isActive: boolean;
       emailVerified: boolean;
       accountStatus: string;
@@ -217,6 +277,7 @@ export class AuthService {
       }>;
     },
     mfaRequired: boolean,
+    sessionIdleMinutes?: number,
   ) {
     const roles = user.userRoles.map((ur) => ur.role.name);
     const permissions = Array.from(
@@ -229,6 +290,8 @@ export class AuthService {
       email: user.email,
       username: user.username,
       fullName: user.fullName,
+      authenticationPolicy: user.authenticationPolicy,
+      isProtectedAccount: user.isProtectedAccount,
       isActive: user.isActive,
       emailVerified: user.emailVerified,
       accountStatus: user.accountStatus,
@@ -240,6 +303,7 @@ export class AuthService {
       roles,
       permissions,
       assignedJournalIds: user.journalAssignments?.map((j) => j.journalId) ?? [],
+      sessionIdleMinutes,
       lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
     };
   }
@@ -264,15 +328,17 @@ export class AuthService {
     const csrfToken = generateOpaqueToken(24);
     const deviceLabel = describeUserAgent(opts.meta.userAgent);
 
-    // Check if this device/IP combo was previously used (new device notification)
-    const previousKnown = await this.prisma.session.findFirst({
-      where: {
-        userId: user.id,
-        deviceLabel,
-        ipAddress: opts.meta.ipAddress ?? undefined,
-      },
-      select: { id: true },
-    });
+    // Only consider device/IP previously known when a verified IP address is present
+    const previousKnown = opts.meta.ipAddress
+      ? await this.prisma.session.findFirst({
+          where: {
+            userId: user.id,
+            deviceLabel,
+            ipAddress: opts.meta.ipAddress,
+          },
+          select: { id: true },
+        })
+      : null;
 
     await this.prisma.$transaction([
       this.prisma.adminUser.update({
@@ -280,6 +346,7 @@ export class AuthService {
         data: {
           failedLoginAttempts: 0,
           lockedUntil: null,
+          ...(user.accountStatus === 'LOCKED' ? { accountStatus: 'ACTIVE' } : {}),
           lastLoginAt: now,
         },
       }),
@@ -331,7 +398,11 @@ export class AuthService {
       csrfToken,
       expiresAt: expiresAt.toISOString(),
       rememberMe: opts.rememberMe,
-      user: this.buildSafeUser({ ...user, lastLoginAt: now }, mfaRequired),
+      user: this.buildSafeUser(
+        { ...user, lastLoginAt: now },
+        mfaRequired,
+        settings.sessionIdleMinutes,
+      ),
     };
   }
 
@@ -352,6 +423,51 @@ export class AuthService {
     return methods;
   }
 
+  private async recordFailedLoginAttempt(
+    user: { id: string; email: string; fullName: string; accountStatus: string },
+    settings: PolicySettings,
+    meta: RequestMeta,
+    reason: string,
+  ): Promise<void> {
+    const updated = await this.prisma.adminUser.update({
+      where: { id: user.id },
+      data: { failedLoginAttempts: { increment: 1 } },
+      select: { failedLoginAttempts: true },
+    });
+    const shouldLock = updated.failedLoginAttempts >= settings.maxFailedLogins;
+    if (shouldLock) {
+      await this.prisma.adminUser.update({
+        where: { id: user.id },
+        data: {
+          failedLoginAttempts: 0,
+          lockedUntil: new Date(Date.now() + settings.lockoutMinutes * 60_000),
+          accountStatus: 'LOCKED',
+        },
+      });
+    }
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'auth.login_failed',
+      resourceType: 'session',
+      outcome: 'FAILURE',
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { reason, locked: shouldLock },
+    });
+    if (shouldLock && this.mailer.isConfigured()) {
+      void this.mailer
+        .sendSuspiciousLogin(user.email, {
+          userName: user.fullName,
+          reason: `Account locked for ${settings.lockoutMinutes} minutes after ${settings.maxFailedLogins} failed authentication attempts.`,
+          ipAddress: meta.ipAddress,
+          deviceLabel: describeUserAgent(meta.userAgent),
+          timeIso: new Date().toISOString(),
+        })
+        .catch(() => undefined);
+    }
+  }
+
   async login(
     identifier: string,
     password: string,
@@ -362,8 +478,11 @@ export class AuthService {
     const settings = await this.getSecuritySettings();
     const user = await this.findUserByIdentifier(identifier);
     const normalized = identifier.trim().toLowerCase();
+    const now = new Date();
 
-    if (!user || !user.isActive || user.accountStatus === 'SUSPENDED') {
+    if (!user) {
+      const dummyHash = await this.getDummyPasswordHash();
+      await this.verifyPassword(dummyHash, password);
       await this.audit.log({
         actorEmail: normalized,
         action: 'auth.login_failed',
@@ -371,12 +490,36 @@ export class AuthService {
         outcome: 'FAILURE',
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
-        metadata: { reason: user?.accountStatus === 'SUSPENDED' ? 'suspended' : 'invalid_credentials_or_inactive' },
+        metadata: { reason: 'invalid_credentials_or_inactive' },
       });
       throw new UnauthorizedException('Invalid email/username or password');
     }
 
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const allowedAccountStatuses = new Set(['ACTIVE', 'PENDING_VERIFICATION', 'EMAIL_VERIFIED', 'LOCKED']);
+    if (
+      !user.isActive ||
+      !allowedAccountStatuses.has(user.accountStatus) ||
+      user.approvalStatus !== 'APPROVED' ||
+      (user.accountStatus === 'LOCKED' && !user.lockedUntil)
+    ) {
+      const dummyHash = await this.getDummyPasswordHash();
+      await this.verifyPassword(dummyHash, password);
+      await this.audit.log({
+        actorId: user.id,
+        actorEmail: user.email,
+        action: 'auth.login_failed',
+        resourceType: 'session',
+        outcome: 'FAILURE',
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { reason: `status_${user.accountStatus.toLowerCase()}` },
+      });
+      throw new UnauthorizedException('Invalid email/username or password');
+    }
+
+    if (user.lockedUntil && user.lockedUntil > now) {
+      const dummyHash = await this.getDummyPasswordHash();
+      await this.verifyPassword(dummyHash, password);
       await this.audit.log({
         actorId: user.id,
         actorEmail: user.email,
@@ -387,15 +530,13 @@ export class AuthService {
         userAgent: meta.userAgent,
       });
       throw new UnauthorizedException(
-        'Your account is temporarily locked due to repeated failed attempts. Try again later or reset your password.',
+        'Invalid email/username or password, or your account is temporarily locked.',
       );
     }
 
-    const passwordValid =
-      user.authenticationPolicy === 'EMAIL_OTP_ONLY' || !user.passwordHash
-        ? false
-        : await this.verifyPassword(user.passwordHash, password);
     if (user.authenticationPolicy === 'EMAIL_OTP_ONLY' || !user.passwordHash) {
+      const dummyHash = await this.getDummyPasswordHash();
+      await this.verifyPassword(dummyHash, password);
       await this.audit.log({
         actorId: user.id,
         actorEmail: user.email,
@@ -405,42 +546,12 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      throw new ForbiddenException(
-        'This protected Super Admin account uses passwordless Email OTP authentication only. Sign in at /platform-admin/login.',
-      );
+      throw new UnauthorizedException('Invalid email/username or password');
     }
+
+    const passwordValid = await this.verifyPassword(user.passwordHash, password);
     if (!passwordValid) {
-      const nextAttempts = user.failedLoginAttempts + 1;
-      const shouldLock = nextAttempts >= settings.maxFailedLogins;
-      await this.prisma.adminUser.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: shouldLock ? 0 : nextAttempts,
-          lockedUntil: shouldLock ? new Date(Date.now() + settings.lockoutMinutes * 60_000) : null,
-          accountStatus: shouldLock ? 'LOCKED' : user.accountStatus,
-        },
-      });
-      await this.audit.log({
-        actorId: user.id,
-        actorEmail: user.email,
-        action: 'auth.login_failed',
-        resourceType: 'session',
-        outcome: 'FAILURE',
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'bad_password', locked: shouldLock },
-      });
-      if (shouldLock && this.mailer.isConfigured()) {
-        void this.mailer
-          .sendSuspiciousLogin(user.email, {
-            userName: user.fullName,
-            reason: `Account locked for ${settings.lockoutMinutes} minutes after ${settings.maxFailedLogins} failed password attempts.`,
-            ipAddress: meta.ipAddress,
-            deviceLabel: describeUserAgent(meta.userAgent),
-            timeIso: new Date().toISOString(),
-          })
-          .catch(() => undefined);
-      }
+      await this.recordFailedLoginAttempt(user, settings, meta, 'bad_password');
       throw new UnauthorizedException('Invalid email/username or password');
     }
 
@@ -456,7 +567,6 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      // Attempt to send verification OTP if SMTP is configured and cooldown permits
       if (this.mailer.isConfigured()) {
         await this.issueEmailVerificationOtpInternal(user, settings, meta).catch(() => undefined);
       }
@@ -464,7 +574,7 @@ export class AuthService {
         requiresEmailVerification: true as const,
         requiresMfa: false as const,
         requiresTwoFactor: false as const,
-        email: user.email,
+        email: normalized.includes('@') ? user.email : undefined,
         maskedEmail: maskEmail(user.email),
         message: 'Please verify your email address before signing in.',
       };
@@ -479,16 +589,6 @@ export class AuthService {
     const availableMethods = this.getAvailableMfaMethods(user, settings);
     const totpEnrolled = availableMethods.includes('TOTP');
     const needsMfa = mfaRequiredByPolicy || totpEnrolled;
-
-    // Reset failed password attempts once password check passes
-    await this.prisma.adminUser.update({
-      where: { id: user.id },
-      data: {
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        ...(user.accountStatus === 'LOCKED' ? { accountStatus: 'ACTIVE' } : {}),
-      },
-    });
 
     if (!needsMfa || availableMethods.length === 0) {
       if (mfaRequiredByPolicy && availableMethods.length === 0) {
@@ -508,20 +608,11 @@ export class AuthService {
       };
     }
 
-    // Inline TOTP verification if caller provided totpCode directly
+    // Inline TOTP verification BEFORE resetting failedLoginAttempts (prevents unlimited TOTP guessing)
     if (totpCode && totpEnrolled) {
       const ok = await this.verifyUserTotp(user, totpCode);
       if (!ok) {
-        await this.audit.log({
-          actorId: user.id,
-          actorEmail: user.email,
-          action: 'auth.login_2fa_failed',
-          resourceType: 'session',
-          outcome: 'FAILURE',
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-          metadata: { method: 'TOTP' },
-        });
+        await this.recordFailedLoginAttempt(user, settings, meta, 'bad_inline_totp');
         throw new UnauthorizedException('Invalid authenticator code');
       }
       const session = await this.issueAuthenticatedSession(user, settings, {
@@ -550,7 +641,7 @@ export class AuthService {
     const challengeHash = sha256Hex(rawChallengeToken);
     const expiresAt = new Date(Date.now() + settings.otpExpirySeconds * 1000);
     const purpose = preferred === 'EMAIL_OTP' ? 'LOGIN_EMAIL_OTP' : 'LOGIN_TOTP';
-    const pepper = this.getEncryptionKey();
+    const pepper = this.getOtpHmacKey();
 
     // Invalidate previous unconsumed login challenges for this user
     await this.prisma.authenticationChallenge.updateMany({
@@ -675,7 +766,11 @@ export class AuthService {
   // Strictly restricted to protected EMAIL_OTP_ONLY SUPER_ADMIN accounts.
   // =========================================================
 
-  async requestSuperAdminOtp(email: string, meta: RequestMeta) {
+  async requestSuperAdminOtp(
+    email: string,
+    meta: RequestMeta,
+    existingChallengeToken?: string,
+  ) {
     const normalized = email.trim().toLowerCase();
     const settings = await this.getSecuritySettings();
     const user = await this.findUserByIdentifier(normalized);
@@ -684,7 +779,7 @@ export class AuthService {
       user &&
         user.email === normalized &&
         user.isActive &&
-        user.accountStatus !== 'SUSPENDED' &&
+        user.accountStatus === 'ACTIVE' &&
         user.authenticationPolicy === 'EMAIL_OTP_ONLY' &&
         user.isProtectedAccount &&
         user.userRoles.some((ur) => ur.role.name === 'SUPER_ADMIN'),
@@ -700,24 +795,31 @@ export class AuthService {
         userAgent: meta.userAgent,
         metadata: { reason: 'not_authorized_passwordless_super_admin' },
       });
+      // Uniform response shape + decoy cookie token prevents Super Admin email enumeration
       return {
         sent: true,
-        challengeToken: null as string | null,
-        challengeId: null as string | null,
+        challengeToken: generateOpaqueToken(32),
+        challengeId: crypto.randomUUID(),
         maskedEmail: maskEmail(normalized),
         expiresInSeconds: settings.otpExpirySeconds,
         resendCooldownSeconds: settings.otpResendCooldownSeconds,
-        message: 'If that email belongs to an authorized Super Administrator, a 6-digit verification code has been sent.',
+        message:
+          'If that email belongs to an authorized Super Administrator, a 6-digit verification code has been sent.',
       };
     }
 
-    // Enforce per-account resend cooldown (60s default) across new browser sessions!
-    const recentChallenge = await this.prisma.authenticationChallenge.findFirst({
-      where: { userId: user.id, purpose: 'LOGIN_EMAIL_OTP' },
+    // Partition cooldown and hourly rate caps by (userId, ipAddress) so unauthenticated external
+    // attackers cannot lock out the legitimate Super Admin or invalidate their active OTP.
+    const recentFromSameIp = await this.prisma.authenticationChallenge.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'LOGIN_EMAIL_OTP',
+        ipAddress: meta.ipAddress,
+      },
       orderBy: { createdAt: 'desc' },
     });
-    if (recentChallenge?.lastSentAt) {
-      const elapsed = Math.floor((Date.now() - recentChallenge.lastSentAt.getTime()) / 1000);
+    if (recentFromSameIp?.lastSentAt) {
+      const elapsed = Math.floor((Date.now() - recentFromSameIp.lastSentAt.getTime()) / 1000);
       if (elapsed < settings.otpResendCooldownSeconds) {
         throw new HttpException(
           `Please wait ${settings.otpResendCooldownSeconds - elapsed} seconds before requesting another verification code.`,
@@ -726,31 +828,49 @@ export class AuthService {
       }
     }
 
-    // Hourly per-account cap prevents abuse across browser restarts
-    const sentLastHour = await this.prisma.authenticationChallenge.count({
-      where: {
-        userId: user.id,
-        purpose: 'LOGIN_EMAIL_OTP',
-        createdAt: { gte: new Date(Date.now() - 60 * 60_000) },
-      },
-    });
-    if (sentLastHour >= 10) {
+    const oneHourAgo = new Date(Date.now() - 60 * 60_000);
+    const [sentFromIpLastHour, sentTotalLastHour] = await Promise.all([
+      this.prisma.authenticationChallenge.count({
+        where: {
+          userId: user.id,
+          purpose: 'LOGIN_EMAIL_OTP',
+          ipAddress: meta.ipAddress,
+          createdAt: { gte: oneHourAgo },
+        },
+      }),
+      this.prisma.authenticationChallenge.count({
+        where: {
+          userId: user.id,
+          purpose: 'LOGIN_EMAIL_OTP',
+          createdAt: { gte: oneHourAgo },
+        },
+      }),
+    ]);
+    if (sentFromIpLastHour >= 6 || sentTotalLastHour >= 30) {
       throw new HttpException(
         'Too many verification code requests in the past hour. Please try again later.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    // Invalidate all previous unconsumed challenges for this Super Admin
-    await this.prisma.authenticationChallenge.updateMany({
-      where: { userId: user.id, purpose: 'LOGIN_EMAIL_OTP', consumedAt: null },
-      data: { consumedAt: new Date() },
-    });
+    // Only invalidate the caller's OWN prior challenge (if they presented its cookie),
+    // never invalidating a legitimate Super Admin's active OTP in another browser!
+    if (existingChallengeToken && existingChallengeToken.length >= 20) {
+      await this.prisma.authenticationChallenge.updateMany({
+        where: {
+          userId: user.id,
+          challengeHash: sha256Hex(existingChallengeToken),
+          purpose: 'LOGIN_EMAIL_OTP',
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date() },
+      });
+    }
 
     const rawChallengeToken = generateOpaqueToken(32);
     const expiresAt = new Date(Date.now() + settings.otpExpirySeconds * 1000);
     const otpCode = generateNumericOtp(this.getOtpLength());
-    const pepper = this.getEncryptionKey();
+    const pepper = this.getOtpHmacKey();
 
     const challenge = await this.prisma.authenticationChallenge.create({
       data: {
@@ -842,14 +962,35 @@ export class AuthService {
       throw new ForbiddenException('Invalid Super Administrator verification challenge.');
     }
 
-    const ok = verifyOtpHash(code, challenge.id, challenge.otpHash, this.getEncryptionKey());
+    // Atomic attempt claim BEFORE hash verification eliminates concurrent brute-force TOCTOU
+    const claimed = await this.prisma.authenticationChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+        attempts: { lt: challenge.maxAttempts },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count !== 1) {
+      throw new HttpException(
+        'Maximum verification attempts reached. Request a new code.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const nextAttempts = challenge.attempts + 1;
+
+    const ok =
+      verifyOtpHash(code, challenge.id, challenge.otpHash, this.getOtpHmacKey()) ||
+      verifyOtpHash(code, challenge.id, challenge.otpHash, this.getMasterKey());
     if (!ok) {
-      const nextAttempts = challenge.attempts + 1;
       const exhausted = nextAttempts >= challenge.maxAttempts;
-      await this.prisma.authenticationChallenge.update({
-        where: { id: challenge.id },
-        data: { attempts: nextAttempts, ...(exhausted ? { consumedAt: new Date() } : {}) },
-      });
+      if (exhausted) {
+        await this.prisma.authenticationChallenge.updateMany({
+          where: { id: challenge.id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+      }
       await this.audit.log({
         actorId: user.id,
         actorEmail: user.email,
@@ -868,7 +1009,7 @@ export class AuthService {
         );
       }
       throw new UnauthorizedException(
-        `Invalid verification code. ${challenge.maxAttempts - nextAttempts} attempt(s) remaining.`,
+        `Invalid verification code. ${Math.max(0, challenge.maxAttempts - nextAttempts)} attempt(s) remaining.`,
       );
     }
 
@@ -954,7 +1095,12 @@ export class AuthService {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    if (!challenge.user.isActive || challenge.user.accountStatus === 'SUSPENDED') {
+    if (
+      !challenge.user.isActive ||
+      (challenge.user.accountStatus !== 'ACTIVE' &&
+        challenge.user.accountStatus !== 'LOCKED' &&
+        challenge.user.accountStatus !== 'EMAIL_VERIFIED')
+    ) {
       throw new UnauthorizedException('Account is inactive or suspended.');
     }
     return challenge;
@@ -964,23 +1110,50 @@ export class AuthService {
     user: {
       id: string;
       twoFactorSecretEnc: string | null;
-      mfaMethods: Array<{ id: string; methodType: MfaMethodType; isEnabled: boolean; encryptedSecret: string | null; lastUsedStep: bigint | null }>;
+      mfaMethods: Array<{
+        id: string;
+        methodType: MfaMethodType;
+        isEnabled: boolean;
+        encryptedSecret: string | null;
+        lastUsedStep: bigint | null;
+      }>;
     },
     code: string,
   ): Promise<boolean> {
-    const row = user.mfaMethods.find((m) => m.methodType === 'TOTP' && m.isEnabled && m.encryptedSecret);
+    const row = user.mfaMethods.find(
+      (m) => m.methodType === 'TOTP' && m.isEnabled && m.encryptedSecret,
+    );
     const enc = row?.encryptedSecret ?? user.twoFactorSecretEnc;
     if (!enc) return false;
-    const secret = decryptSecret(enc, this.getEncryptionKey());
+    const secret = decryptSecret(enc, this.getTotpAesKey(), this.getMasterKey());
     const step = verifyTotpCodeWithStep(secret, code, 1, row?.lastUsedStep ?? null);
     if (step === null) return false;
 
     if (row) {
-      await this.prisma.mfaMethod.update({
-        where: { id: row.id },
+      const updated = await this.prisma.mfaMethod.updateMany({
+        where: {
+          id: row.id,
+          OR: [{ lastUsedStep: null }, { lastUsedStep: { lt: step } }],
+        },
         data: { lastUsedStep: step },
       });
+      return updated.count === 1;
     }
+
+    // Legacy user without mfaMethod row: create one atomically so code cannot be replayed
+    await this.prisma.mfaMethod.upsert({
+      where: { userId_methodType: { userId: user.id, methodType: 'TOTP' } },
+      create: {
+        userId: user.id,
+        methodType: 'TOTP',
+        label: 'Authenticator App',
+        encryptedSecret: enc,
+        isEnabled: true,
+        lastUsedStep: step,
+        verifiedAt: new Date(),
+      },
+      update: { lastUsedStep: step },
+    });
     return true;
   }
 
@@ -1016,29 +1189,58 @@ export class AuthService {
   ) {
     const challenge = await this.getActiveChallenge(rawChallengeToken, challengeId);
     const settings = await this.getSecuritySettings();
-    const pepper = this.getEncryptionKey();
+    const otpKey = this.getOtpHmacKey();
+    const recoveryKey = this.getRecoveryHmacKey();
+    const legacyKey = this.getMasterKey();
     const method = methodOverride ?? (challenge.method === 'TOTP' ? 'TOTP' : 'EMAIL_OTP');
+
+    // Validate requested method preconditions BEFORE claiming an attempt slot
+    if (method === 'EMAIL_OTP' && (challenge.method !== 'EMAIL_OTP' || !challenge.otpHash)) {
+      throw new BadRequestException('Email OTP is not active for this verification step.');
+    }
+    if (method === 'TOTP' && !settings.allowTotp) {
+      throw new ForbiddenException('Authenticator app verification is disabled by policy.');
+    }
+
+    // Atomically claim an attempt slot BEFORE verification (prevents TOCTOU parallel brute-force)
+    const claimed = await this.prisma.authenticationChallenge.updateMany({
+      where: {
+        id: challenge.id,
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+        attempts: { lt: challenge.maxAttempts },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count !== 1) {
+      throw new HttpException(
+        'Too many invalid verification attempts. Please sign in again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const nextAttempts = challenge.attempts + 1;
 
     let verified = false;
     let usedRecoveryCodeId: string | null = null;
     let authMethod = 'password_email_otp';
 
-    if (method === 'EMAIL_OTP') {
-      if (challenge.method !== 'EMAIL_OTP' || !challenge.otpHash) {
-        throw new BadRequestException('Email OTP is not active for this verification step.');
-      }
-      verified = verifyOtpHash(code, challenge.id, challenge.otpHash, pepper);
+    if (method === 'EMAIL_OTP' && challenge.otpHash) {
+      verified =
+        verifyOtpHash(code, challenge.id, challenge.otpHash, otpKey) ||
+        verifyOtpHash(code, challenge.id, challenge.otpHash, legacyKey);
       authMethod = 'password_email_otp';
     } else if (method === 'TOTP') {
-      if (!settings.allowTotp) {
-        throw new ForbiddenException('Authenticator app verification is disabled by policy.');
-      }
       verified = await this.verifyUserTotp(challenge.user, code);
       authMethod = 'password_totp';
     } else if (method === 'RECOVERY_CODE') {
-      const hash = hashRecoveryCode(code, pepper);
+      const hash = hashRecoveryCode(code, recoveryKey);
+      const legacyHash = hashRecoveryCode(code, legacyKey);
       const rc = await this.prisma.recoveryCode.findFirst({
-        where: { userId: challenge.userId, codeHash: hash, usedAt: null },
+        where: {
+          userId: challenge.userId,
+          codeHash: { in: [hash, legacyHash] },
+          usedAt: null,
+        },
       });
       if (rc) {
         verified = true;
@@ -1048,15 +1250,13 @@ export class AuthService {
     }
 
     if (!verified) {
-      const nextAttempts = challenge.attempts + 1;
       const exhausted = nextAttempts >= challenge.maxAttempts;
-      await this.prisma.authenticationChallenge.update({
-        where: { id: challenge.id },
-        data: {
-          attempts: nextAttempts,
-          ...(exhausted ? { consumedAt: new Date() } : {}),
-        },
-      });
+      if (exhausted) {
+        await this.prisma.authenticationChallenge.updateMany({
+          where: { id: challenge.id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+      }
       await this.audit.log({
         actorId: challenge.userId,
         actorEmail: challenge.user.email,
@@ -1075,7 +1275,7 @@ export class AuthService {
         );
       }
       throw new UnauthorizedException(
-        `Invalid verification code. ${challenge.maxAttempts - nextAttempts} attempt(s) remaining.`,
+        `Invalid verification code. ${Math.max(0, challenge.maxAttempts - nextAttempts)} attempt(s) remaining.`,
       );
     }
 
@@ -1145,7 +1345,7 @@ export class AuthService {
     }
 
     const otpCode = generateNumericOtp(this.getOtpLength());
-    const otpHash = hashOtp(otpCode, challenge.id, this.getEncryptionKey());
+    const otpHash = hashOtp(otpCode, challenge.id, this.getOtpHmacKey());
     const newExpiry = new Date(Date.now() + settings.otpExpirySeconds * 1000);
 
     const delivery = await this.mailer.sendLoginOtp(challenge.user.email, {
@@ -1175,15 +1375,14 @@ export class AuthService {
       );
     }
 
-    // Invalidate previous OTP hash and reset expiry + attempt counter
+    // Replace OTP hash and extend expiry without granting unlimited cumulative attempt resets
     await this.prisma.authenticationChallenge.update({
       where: { id: challenge.id },
       data: {
         method: 'EMAIL_OTP',
         purpose: 'LOGIN_EMAIL_OTP',
         otpHash,
-        attempts: 0,
-        resendCount: challenge.resendCount + 1,
+        resendCount: { increment: 1 },
         lastSentAt: new Date(),
         expiresAt: newExpiry,
       },
@@ -1246,7 +1445,7 @@ export class AuthService {
     meta: RequestMeta,
   ): Promise<{ sent: boolean; reason?: string }> {
     const recent = await this.prisma.emailVerificationToken.findFirst({
-      where: { userId: user.id, verifiedAt: null },
+      where: { userId: user.id, purpose: 'EMAIL_OWNERSHIP', verifiedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     if (recent?.lastSentAt) {
@@ -1262,10 +1461,10 @@ export class AuthService {
     const tokenId = generateOpaqueToken(24);
     const otpCode = generateNumericOtp(this.getOtpLength());
     const expiresAt = new Date(Date.now() + 10 * 60_000);
-    const pepper = this.getEncryptionKey();
+    const pepper = this.getOtpHmacKey();
 
     await this.prisma.emailVerificationToken.updateMany({
-      where: { userId: user.id, verifiedAt: null },
+      where: { userId: user.id, purpose: 'EMAIL_OWNERSHIP', verifiedAt: null },
       data: { verifiedAt: new Date(0) },
     });
 
@@ -1318,10 +1517,7 @@ export class AuthService {
     const settings = await this.getSecuritySettings();
     const user = await this.prisma.adminUser.findUnique({ where: { email: email.trim().toLowerCase() } });
     if (user && user.isActive && !user.emailVerified) {
-      const delivery = await this.issueEmailVerificationOtpInternal(user, settings, meta);
-      if (!delivery.sent) {
-        throw new ServiceUnavailableException('Email delivery is currently unavailable. Contact your administrator.');
-      }
+      await this.issueEmailVerificationOtpInternal(user, settings, meta).catch(() => undefined);
     }
     return {
       message: 'If an unverified account exists for that email address, a verification code has been sent.',
@@ -1332,32 +1528,41 @@ export class AuthService {
     const normalized = email.trim().toLowerCase();
     const user = await this.prisma.adminUser.findUnique({ where: { email: normalized } });
     if (!user) {
-      throw new BadRequestException('Invalid verification code or email address.');
+      throw new BadRequestException('Invalid or expired email verification code.');
     }
 
     const activeToken = await this.prisma.emailVerificationToken.findFirst({
-      where: { userId: user.id, verifiedAt: null },
+      where: { userId: user.id, purpose: 'EMAIL_OWNERSHIP', verifiedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     if (!activeToken || activeToken.expiresAt <= new Date()) {
-      throw new BadRequestException('Verification code expired or not found. Request a new code.');
+      throw new BadRequestException('Invalid or expired email verification code.');
     }
-    if (activeToken.attempts >= activeToken.maxAttempts) {
+
+    const claimed = await this.prisma.emailVerificationToken.updateMany({
+      where: {
+        id: activeToken.id,
+        purpose: 'EMAIL_OWNERSHIP',
+        verifiedAt: null,
+        expiresAt: { gt: new Date() },
+        attempts: { lt: activeToken.maxAttempts },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count !== 1) {
       throw new HttpException('Maximum attempts exceeded. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
-    const valid = verifyOtpHash(code, activeToken.id, activeToken.otpHash, this.getEncryptionKey());
+    const valid =
+      verifyOtpHash(code, activeToken.id, activeToken.otpHash, this.getOtpHmacKey()) ||
+      verifyOtpHash(code, activeToken.id, activeToken.otpHash, this.getMasterKey());
     if (!valid) {
-      await this.prisma.emailVerificationToken.update({
-        where: { id: activeToken.id },
-        data: { attempts: activeToken.attempts + 1 },
-      });
-      throw new BadRequestException('Invalid email verification code.');
+      throw new BadRequestException('Invalid or expired email verification code.');
     }
 
     await this.prisma.$transaction([
-      this.prisma.emailVerificationToken.update({
-        where: { id: activeToken.id },
+      this.prisma.emailVerificationToken.updateMany({
+        where: { id: activeToken.id, verifiedAt: null },
         data: { verifiedAt: new Date() },
       }),
       this.prisma.adminUser.update({
@@ -1512,61 +1717,82 @@ export class AuthService {
       user &&
       user.authenticationPolicy !== 'EMAIL_OTP_ONLY' &&
       user.isActive &&
-      user.accountStatus !== 'SUSPENDED'
+      user.accountStatus !== 'SUSPENDED' &&
+      user.accountStatus !== 'DEACTIVATED'
     ) {
-      const otpCode = generateNumericOtp(this.getOtpLength());
-      const expiresAt = new Date(Date.now() + 10 * 60_000);
-      const tokenHash = hashOtp(otpCode, user.id, this.getEncryptionKey());
+      const recent = await this.prisma.passwordResetToken.findFirst({
+        where: { userId: user.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      const withinCooldown =
+        recent &&
+        Date.now() - recent.createdAt.getTime() < settings.otpResendCooldownSeconds * 1000;
+      const sentLastHour = await this.prisma.passwordResetToken.count({
+        where: {
+          userId: user.id,
+          createdAt: { gte: new Date(Date.now() - 60 * 60_000) },
+        },
+      });
 
-      await this.prisma.$transaction([
-        this.prisma.passwordResetToken.updateMany({
-          where: { userId: user.id, usedAt: null },
-          data: { usedAt: new Date() },
-        }),
-        this.prisma.passwordResetToken.create({
+      if (!withinCooldown && sentLastHour < 5) {
+        const otpCode = generateNumericOtp(this.getOtpLength());
+        const expiresAt = new Date(Date.now() + 10 * 60_000);
+        // Include unique random salt prefix per token while verifying via record.id
+        const tempTokenHash = `pending:${generateOpaqueToken(24)}`;
+        const createdToken = await this.prisma.passwordResetToken.create({
           data: {
             userId: user.id,
-            tokenHash,
+            tokenHash: tempTokenHash,
             purpose: 'PASSWORD_RESET_OTP',
             ipAddress: meta.ipAddress,
             expiresAt,
           },
-        }),
-      ]);
+        });
+        const finalHash = hashOtp(otpCode, createdToken.id, this.getOtpHmacKey());
+        await this.prisma.passwordResetToken.update({
+          where: { id: createdToken.id },
+          data: { tokenHash: finalHash },
+        });
 
-      const adminUrl = (this.config.get<string>('ADMIN_APP_URL') || 'http://localhost:3001').replace(/\/$/, '');
-      const resetUrl = `${adminUrl}/reset-password?email=${encodeURIComponent(user.email)}`;
-      const delivery = await this.mailer.sendPasswordResetOtp(user.email, {
-        userName: user.fullName,
-        otpCode,
-        expiryMinutes: 10,
-        resetUrl,
-        ipAddress: meta.ipAddress,
-      });
+        const adminUrl = (this.config.get<string>('ADMIN_APP_URL') || 'http://localhost:3001').replace(/\/$/, '');
+        const resetUrl = `${adminUrl}/reset-password?email=${encodeURIComponent(user.email)}`;
+        const delivery = await this.mailer.sendPasswordResetOtp(user.email, {
+          userName: user.fullName,
+          otpCode,
+          expiryMinutes: 10,
+          resetUrl,
+          ipAddress: meta.ipAddress,
+        });
 
-      await this.audit.log({
-        actorId: user.id,
-        actorEmail: user.email,
-        action: 'auth.password_reset_requested',
-        resourceType: 'admin_user',
-        resourceId: user.id,
-        outcome: delivery.sent ? 'SUCCESS' : 'FAILURE',
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { smtpConfigured: this.mailer.isConfigured(), reason: delivery.reason },
-      });
+        if (delivery.sent) {
+          // Only invalidate older unused reset tokens once the new email actually delivered
+          await this.prisma.passwordResetToken.updateMany({
+            where: { userId: user.id, id: { not: createdToken.id }, usedAt: null },
+            data: { usedAt: new Date() },
+          });
+        } else {
+          await this.prisma.passwordResetToken
+            .delete({ where: { id: createdToken.id } })
+            .catch(() => undefined);
+        }
 
-      if (!delivery.sent && !this.mailer.isConfigured()) {
-        return {
-          message:
-            'If an active account exists for that email address, reset instructions will be sent.',
-          smtpConfigured: false,
-        };
+        await this.audit.log({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'auth.password_reset_requested',
+          resourceType: 'admin_user',
+          resourceId: user.id,
+          outcome: delivery.sent ? 'SUCCESS' : 'FAILURE',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          metadata: { smtpConfigured: this.mailer.isConfigured(), reason: delivery.reason },
+        });
       }
     }
 
     return {
-      message: 'If an active account exists for that email address, a 6-digit password reset code has been sent.',
+      message:
+        'If an active account exists for that email address, a 6-digit password reset code has been sent.',
       smtpConfigured: this.mailer.isConfigured(),
     };
   }
@@ -1595,15 +1821,24 @@ export class AuthService {
       if (!candidateRecord || candidateRecord.expiresAt <= new Date()) {
         throw new BadRequestException('Password reset code is invalid or has expired.');
       }
-      if (candidateRecord.attempts >= settings.otpMaxAttempts) {
+
+      const claimed = await this.prisma.passwordResetToken.updateMany({
+        where: {
+          id: candidateRecord.id,
+          usedAt: null,
+          expiresAt: { gt: new Date() },
+          attempts: { lt: settings.otpMaxAttempts },
+        },
+        data: { attempts: { increment: 1 } },
+      });
+      if (claimed.count !== 1) {
         throw new HttpException('Maximum reset attempts exceeded. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
       }
-      const expected = hashOtp(rawToken, user.id, this.getEncryptionKey());
-      if (candidateRecord.tokenHash !== expected) {
-        await this.prisma.passwordResetToken.update({
-          where: { id: candidateRecord.id },
-          data: { attempts: candidateRecord.attempts + 1 },
-        });
+
+      const matched =
+        verifyOtpHash(rawToken, candidateRecord.id, candidateRecord.tokenHash, this.getOtpHmacKey()) ||
+        verifyOtpHash(rawToken, user.id, candidateRecord.tokenHash, this.getMasterKey());
+      if (!matched) {
         throw new BadRequestException('Invalid password reset code.');
       }
       resetRecord = candidateRecord;
@@ -1618,7 +1853,11 @@ export class AuthService {
       }
     }
 
-    if (!resetRecord.user.isActive || resetRecord.user.accountStatus === 'SUSPENDED') {
+    if (
+      !resetRecord.user.isActive ||
+      resetRecord.user.accountStatus === 'SUSPENDED' ||
+      resetRecord.user.accountStatus === 'DEACTIVATED'
+    ) {
       throw new BadRequestException('Account is inactive or suspended.');
     }
     if (resetRecord.user.authenticationPolicy === 'EMAIL_OTP_ONLY' || !resetRecord.user.passwordHash) {
@@ -1634,15 +1873,18 @@ export class AuthService {
 
     const passwordHash = await this.hashPassword(newPassword);
 
-    await this.prisma.$transaction([
-      this.prisma.passwordResetToken.update({
-        where: { id: resetRecord.id },
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: { id: resetRecord.id, usedAt: null },
         data: { usedAt: new Date() },
-      }),
-      this.prisma.passwordHistory.create({
+      });
+      if (consumed.count !== 1) {
+        throw new BadRequestException('Password reset code has already been used.');
+      }
+      await tx.passwordHistory.create({
         data: { userId: resetRecord.userId, passwordHash: resetRecord.user.passwordHash! },
-      }),
-      this.prisma.adminUser.update({
+      });
+      await tx.adminUser.update({
         where: { id: resetRecord.userId },
         data: {
           passwordHash,
@@ -1652,12 +1894,16 @@ export class AuthService {
           lockedUntil: null,
           ...(resetRecord.user.accountStatus === 'LOCKED' ? { accountStatus: 'ACTIVE' } : {}),
         },
-      }),
-      this.prisma.session.updateMany({
+      });
+      await tx.session.updateMany({
         where: { userId: resetRecord.userId, revokedAt: null },
         data: { revokedAt: new Date() },
-      }),
-    ]);
+      });
+      await tx.authenticationChallenge.updateMany({
+        where: { userId: resetRecord.userId, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+    });
 
     await this.audit.log({
       actorId: resetRecord.userId,
@@ -1714,6 +1960,10 @@ export class AuthService {
       this.prisma.session.updateMany({
         where: { userId: admin.id, id: { not: admin.sessionId }, revokedAt: null },
         data: { revokedAt: new Date() },
+      }),
+      this.prisma.authenticationChallenge.updateMany({
+        where: { userId: admin.id, consumedAt: null },
+        data: { consumedAt: new Date() },
       }),
     ]);
 
@@ -1772,15 +2022,32 @@ export class AuthService {
       throw new ForbiddenException('Authenticator app MFA is disabled by administrator policy.');
     }
     const secret = generateTotpSecret();
-    const enc = encryptSecret(secret, this.getEncryptionKey());
+    const enc = encryptSecret(secret, this.getTotpAesKey());
     const issuer = this.config.get<string>('APP_NAME')?.trim() || 'XIERF Dashboard';
 
-    await this.prisma.$transaction([
-      this.prisma.adminUser.update({
-        where: { id: admin.id },
-        data: { twoFactorSecretEnc: enc },
-      }),
-      this.prisma.mfaMethod.upsert({
+    const existingMethod = await this.prisma.mfaMethod.findUnique({
+      where: { userId_methodType: { userId: admin.id, methodType: 'TOTP' } },
+    });
+
+    if (existingMethod?.isEnabled || admin.twoFactorEnabled) {
+      // Do NOT overwrite an already-enabled live TOTP secret before confirmation!
+      // Stage pending secret inside an MFA_ENROLLMENT challenge.
+      await this.prisma.authenticationChallenge.updateMany({
+        where: { userId: admin.id, purpose: 'MFA_ENROLLMENT', consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+      await this.prisma.authenticationChallenge.create({
+        data: {
+          userId: admin.id,
+          challengeHash: sha256Hex(generateOpaqueToken(32)),
+          otpHash: enc,
+          purpose: 'MFA_ENROLLMENT',
+          method: 'TOTP',
+          expiresAt: new Date(Date.now() + 15 * 60_000),
+        },
+      });
+    } else {
+      await this.prisma.mfaMethod.upsert({
         where: { userId_methodType: { userId: admin.id, methodType: 'TOTP' } },
         create: {
           userId: admin.id,
@@ -1794,8 +2061,8 @@ export class AuthService {
           isEnabled: false,
           verifiedAt: null,
         },
-      }),
-    ]);
+      });
+    }
 
     return {
       secret,
@@ -1805,14 +2072,24 @@ export class AuthService {
 
   async enableTotp(admin: RequestAdminContext, code: string, meta: RequestMeta) {
     const user = await this.prisma.adminUser.findUniqueOrThrow({ where: { id: admin.id } });
+    const pendingEnrollment = await this.prisma.authenticationChallenge.findFirst({
+      where: {
+        userId: admin.id,
+        purpose: 'MFA_ENROLLMENT',
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
     const methodRow = await this.prisma.mfaMethod.findUnique({
       where: { userId_methodType: { userId: admin.id, methodType: 'TOTP' } },
     });
-    const enc = methodRow?.encryptedSecret ?? user.twoFactorSecretEnc;
+    const enc =
+      pendingEnrollment?.otpHash ?? methodRow?.encryptedSecret ?? user.twoFactorSecretEnc;
     if (!enc) {
       throw new BadRequestException('Two-factor setup has not been initiated.');
     }
-    const secret = decryptSecret(enc, this.getEncryptionKey());
+    const secret = decryptSecret(enc, this.getTotpAesKey(), this.getMasterKey());
     const step = verifyTotpCodeWithStep(secret, code);
     if (step === null) {
       throw new BadRequestException('Invalid verification code. Check your device clock and try again.');
@@ -1820,9 +2097,15 @@ export class AuthService {
 
     const existingRecovery = await this.countUnusedRecoveryCodes(admin.id);
     const generatedCodes = existingRecovery === 0 ? generateRecoveryCodes(10) : [];
-    const pepper = this.getEncryptionKey();
+    const pepper = this.getRecoveryHmacKey();
 
     await this.prisma.$transaction(async (tx) => {
+      if (pendingEnrollment) {
+        await tx.authenticationChallenge.updateMany({
+          where: { userId: admin.id, purpose: 'MFA_ENROLLMENT', consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+      }
       await tx.adminUser.update({
         where: { id: admin.id },
         data: {
@@ -1844,6 +2127,7 @@ export class AuthService {
           verifiedAt: new Date(),
         },
         update: {
+          encryptedSecret: enc,
           isEnabled: true,
           lastUsedStep: step,
           verifiedAt: new Date(),
@@ -1888,14 +2172,27 @@ export class AuthService {
     };
   }
 
-  async disableTotp(admin: RequestAdminContext, currentPassword: string, meta: RequestMeta) {
+  async disableTotp(
+    admin: RequestAdminContext,
+    currentPassword: string | undefined,
+    meta: RequestMeta,
+    totpCode?: string,
+  ) {
     const settings = await this.getSecuritySettings();
-    const user = await this.prisma.adminUser.findUniqueOrThrow({ where: { id: admin.id } });
+    const user = await this.prisma.adminUser.findUniqueOrThrow({
+      where: { id: admin.id },
+      include: { mfaMethods: true },
+    });
     if (user.authenticationPolicy === 'EMAIL_OTP_ONLY' || !user.passwordHash) {
-      throw new ForbiddenException('This account uses passwordless Email OTP only.');
-    }
-    if (!(await this.verifyPassword(user.passwordHash, currentPassword))) {
-      throw new UnauthorizedException('Incorrect password');
+      if (!totpCode || !(await this.verifyUserTotp(user, totpCode))) {
+        throw new UnauthorizedException(
+          'Enter a current 6-digit code from your authenticator app to disable TOTP on this passwordless account.',
+        );
+      }
+    } else {
+      if (!currentPassword || !(await this.verifyPassword(user.passwordHash, currentPassword))) {
+        throw new UnauthorizedException('Incorrect password');
+      }
     }
     if (admin.mfaRequired && !settings.allowEmailOtp) {
       throw new BadRequestException(
@@ -1958,16 +2255,30 @@ export class AuthService {
     return { preferredMfaMethod: method };
   }
 
-  async regenerateRecoveryCodes(admin: RequestAdminContext, currentPassword: string, meta: RequestMeta) {
-    const user = await this.prisma.adminUser.findUniqueOrThrow({ where: { id: admin.id } });
+  async regenerateRecoveryCodes(
+    admin: RequestAdminContext,
+    currentPassword: string | undefined,
+    meta: RequestMeta,
+    totpCode?: string,
+  ) {
+    const user = await this.prisma.adminUser.findUniqueOrThrow({
+      where: { id: admin.id },
+      include: { mfaMethods: true },
+    });
     if (user.authenticationPolicy === 'EMAIL_OTP_ONLY' || !user.passwordHash) {
-      throw new ForbiddenException('Passwordless Email OTP accounts do not use password-gated recovery codes.');
-    }
-    if (!(await this.verifyPassword(user.passwordHash, currentPassword))) {
-      throw new UnauthorizedException('Incorrect password');
+      const hasTotp = user.mfaMethods.some((m) => m.methodType === 'TOTP' && m.isEnabled);
+      if (hasTotp && (!totpCode || !(await this.verifyUserTotp(user, totpCode)))) {
+        throw new UnauthorizedException(
+          'Enter a current 6-digit code from your authenticator app to regenerate recovery codes.',
+        );
+      }
+    } else {
+      if (!currentPassword || !(await this.verifyPassword(user.passwordHash, currentPassword))) {
+        throw new UnauthorizedException('Incorrect password');
+      }
     }
     const codes = generateRecoveryCodes(10);
-    const pepper = this.getEncryptionKey();
+    const pepper = this.getRecoveryHmacKey();
 
     await this.prisma.$transaction([
       this.prisma.recoveryCode.deleteMany({ where: { userId: admin.id } }),

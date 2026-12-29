@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Eye, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { HtmlPreview } from '@/components/HtmlPreview';
 import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
 
 interface MainSitePolicy {
@@ -466,9 +467,9 @@ export default function MainSitePoliciesPage() {
               <div>
                 <label className="block text-xs font-semibold">Policy Content (HTML / Safe Markup) *</label>
                 {previewMode ? (
-                  <div
+                  <HtmlPreview
+                    html={draft.contentHtml}
                     className="academic-prose mt-1 max-h-[340px] overflow-y-auto rounded border border-slate-300 bg-slate-50 p-4 text-sm"
-                    dangerouslySetInnerHTML={{ __html: draft.contentHtml }}
                   />
                 ) : (
                   <textarea

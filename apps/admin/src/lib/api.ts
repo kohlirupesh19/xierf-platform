@@ -11,10 +11,29 @@ export const WEBSITE_URL = (
   process.env.NEXT_PUBLIC_WEBSITE_URL || 'http://localhost:3000'
 ).replace(/\/$/, '');
 
+/** The session check itself must not trigger another session check. */
+const SESSION_PATH = '/auth/me';
+
 let inMemoryCsrfToken: string | null = null;
 
 export function setCsrfToken(token: string | null) {
   inMemoryCsrfToken = token;
+}
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/** Runs `listener` whenever the API answers 401. A wrong step-up password also does, so re-check the session. */
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+/** True when a request was cancelled because its screen moved on; there is nothing to report to the user. */
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
 }
 
 export class ApiError extends Error {
@@ -63,6 +82,7 @@ export async function apiRequest<T>(
   const data = contentType.includes('application/json') ? await res.json() : await res.text();
 
   if (!res.ok) {
+    if (res.status === 401 && path !== SESSION_PATH) unauthorizedListeners.forEach((listener) => listener());
     const payload = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
     const rawErrors = Array.isArray(payload.errors)
       ? (payload.errors as Array<{ path?: string; message?: string } | string>)
@@ -90,18 +110,26 @@ export async function apiRequest<T>(
 
 export async function uploadMediaFile(
   file: File,
-  opts: { visibility?: 'PUBLIC' | 'PRIVATE'; expectedKind?: 'pdf' | 'image' } = {},
+  opts: { visibility?: 'PUBLIC' | 'PRIVATE'; expectedKind?: 'pdf' | 'image'; journalId?: string | null } = {},
 ): Promise<{ id: string; originalName: string; mimeType: string; sizeBytes: number; url: string }> {
   const form = new FormData();
   form.append('file', file);
   const sp = new URLSearchParams();
   if (opts.visibility) sp.set('visibility', opts.visibility);
   if (opts.expectedKind) sp.set('expectedKind', opts.expectedKind);
+  if (opts.journalId) sp.set('journalId', opts.journalId);
   const qs = sp.toString();
   return apiRequest(`/admin/media/upload${qs ? `?${qs}` : ''}`, {
     method: 'POST',
     body: form,
   });
+}
+
+/** Manuscript files are always private and go through their own endpoint, which authors may use. */
+export async function uploadManuscriptPdf(file: File): Promise<{ id: string; originalName: string }> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiRequest('/editorial/manuscripts/upload', { method: 'POST', body: form });
 }
 
 export function formatBytes(bytes: number): string {
@@ -132,6 +160,8 @@ export function formatDateOnly(iso: string | null | undefined): string {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
+      // Calendar dates are stored at midnight UTC; the reader's own time zone would show the day before.
+      timeZone: 'UTC',
     }).format(new Date(iso));
   } catch {
     return iso;

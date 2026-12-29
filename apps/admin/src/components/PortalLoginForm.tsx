@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
+import { SessionEndedNotice } from '@/components/SessionEndedNotice';
 import { resolveAuthorizedRedirect } from '@/lib/role-routing';
 
 export interface PortalLoginConfig {
@@ -85,6 +86,7 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
           <p className="mt-1 text-xs text-ink-muted">{config.portalSubtitle}</p>
         </div>
 
+        <SessionEndedNotice />
         {error && (
           <div role="alert" aria-live="assertive" className="mt-5 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
             {error}

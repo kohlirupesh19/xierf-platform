@@ -31,7 +31,7 @@ export class RevalidationService {
     const secret = this.config.get<string>('REVALIDATE_SECRET');
     return {
       configured: Boolean(url && secret),
-      webhookHost: url ? new URL(url).origin : null,
+      webhookHost: url && URL.canParse(url) ? new URL(url).origin : null,
       lastSuccessAt: this.lastSuccessAt,
       failedCount: this.history.filter((e) => e.status === 'FAILED').length,
       recentEvents: [...this.history],

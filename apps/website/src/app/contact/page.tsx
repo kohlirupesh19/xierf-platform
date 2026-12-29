@@ -1,27 +1,27 @@
 import Link from 'next/link';
-import { ExternalLink, Mail, MapPin, Wrench } from 'lucide-react';
-import { getJournalSettings, listPublishedPages } from '@/lib/api';
+import { Mail, MapPin, Phone, Wrench } from 'lucide-react';
+import { getPublisher, listMainWebsitePolicies } from '@/lib/api';
+import { mailtoHref } from '@/lib/urls';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Contact Us',
-  description: 'Official editorial and technical contact information for IJFMA.',
+  description: 'Official editorial and technical contact information for XIERF.',
 };
 
 export default async function ContactPage() {
-  const [settings, pages] = await Promise.all([
-    getJournalSettings(),
-    listPublishedPages(),
-  ]);
+  const [publisher, pages] = await Promise.all([getPublisher(), listMainWebsitePolicies()]);
 
-  const hasAnyContact = Boolean(
-    settings.journalEmail ||
-      settings.editorialEmail ||
-      settings.technicalEmail ||
-      settings.institutionalAddress,
-  );
+  const emails = [
+    { label: 'General Inquiries', email: publisher?.generalEmail, icon: Mail },
+    { label: 'Technical Website Inquiries', email: publisher?.technicalEmail, icon: Wrench },
+  ].flatMap(({ label, email, icon }) => {
+    const href = mailtoHref(email);
+    return href ? [{ label, email, icon, href }] : [];
+  });
+  const hasAnyContact = emails.length > 0 || Boolean(publisher?.phone || publisher?.address);
 
   return (
     <PolicyLayout
@@ -31,7 +31,6 @@ export default async function ContactPage() {
         { label: 'Home', href: '/' },
         { label: 'Contact', href: '/contact' },
       ]}
-      settings={settings}
       pages={pages}
     >
       <div className="space-y-8">
@@ -46,60 +45,27 @@ export default async function ContactPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            {settings.journalEmail && (
-              <div className="rounded border border-border-hairline bg-white p-5">
-                <Mail className="h-5 w-5 text-navy-800" aria-hidden="true" />
-                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">
-                  General Journal Inquiries
-                </h2>
-                <a
-                  href={`mailto:${settings.journalEmail}`}
-                  className="mt-1 block break-all font-body text-sm text-accent-blue hover:underline"
-                >
-                  {settings.journalEmail}
+            {emails.map(({ label, email, icon: Icon, href }) => (
+              <div key={label} className="rounded border border-border-hairline bg-white p-5">
+                <Icon className="h-5 w-5 text-navy-800" aria-hidden="true" />
+                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">{label}</h2>
+                <a href={href} className="mt-1 block break-all font-body text-sm text-accent-blue hover:underline">
+                  {email}
                 </a>
               </div>
-            )}
-
-            {settings.editorialEmail && (
+            ))}
+            {publisher?.phone && (
               <div className="rounded border border-border-hairline bg-white p-5">
-                <Mail className="h-5 w-5 text-navy-800" aria-hidden="true" />
-                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">
-                  Editorial &amp; Publication Inquiries
-                </h2>
-                <a
-                  href={`mailto:${settings.editorialEmail}`}
-                  className="mt-1 block break-all font-body text-sm text-accent-blue hover:underline"
-                >
-                  {settings.editorialEmail}
-                </a>
+                <Phone className="h-5 w-5 text-navy-800" aria-hidden="true" />
+                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">Phone</h2>
+                <p className="mt-1 font-body text-sm text-ink">{publisher.phone}</p>
               </div>
             )}
-
-            {settings.technicalEmail && (
-              <div className="rounded border border-border-hairline bg-white p-5">
-                <Wrench className="h-5 w-5 text-navy-800" aria-hidden="true" />
-                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">
-                  Technical Website Inquiries
-                </h2>
-                <a
-                  href={`mailto:${settings.technicalEmail}`}
-                  className="mt-1 block break-all font-body text-sm text-accent-blue hover:underline"
-                >
-                  {settings.technicalEmail}
-                </a>
-              </div>
-            )}
-
-            {settings.institutionalAddress && (
+            {publisher?.address && (
               <div className="rounded border border-border-hairline bg-white p-5">
                 <MapPin className="h-5 w-5 text-navy-800" aria-hidden="true" />
-                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">
-                  Editorial Office Address
-                </h2>
-                <p className="mt-1 whitespace-pre-line font-body text-sm text-ink">
-                  {settings.institutionalAddress}
-                </p>
+                <h2 className="mt-3 font-sans text-sm font-semibold text-navy-950">Office Address</h2>
+                <p className="mt-1 whitespace-pre-line font-body text-sm text-ink">{publisher.address}</p>
               </div>
             )}
           </div>
@@ -110,36 +76,15 @@ export default async function ContactPage() {
             Manuscript Submissions
           </h2>
           <p className="mt-1.5 font-body text-sm text-ink-muted">
-            Manuscripts should be submitted via email to the editorial office with your anonymized paper and title page attached.
+            Each journal has its own editorial office and submission address. Choose your journal to see how to submit.
           </p>
           <div className="mt-4">
-            {settings.googleFormUrl ? (
-              <a
-                href={
-                  settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
-                    ? `mailto:${settings.googleFormUrl}?subject=${encodeURIComponent('Manuscript Submission')}`
-                    : settings.googleFormUrl
-                }
-                {...(settings.googleFormUrl.includes('://') && !settings.googleFormUrl.startsWith('mailto:')
-                  ? { target: '_blank', rel: 'noopener noreferrer' }
-                  : {})}
-                className="inline-flex items-center gap-2 rounded-full bg-[#D8FD34] px-5 py-2.5 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] hover:-translate-y-0.5"
-              >
-                <span>
-                  {settings.googleFormUrl.includes('@') && !settings.googleFormUrl.includes('://')
-                    ? `Email Submission (${settings.googleFormUrl})`
-                    : 'Submit Manuscript'}
-                </span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            ) : (
-              <Link
-                href="/submission"
-                className="inline-flex rounded border border-border-hairline bg-white px-5 py-2.5 font-sans text-xs font-medium text-navy-900 hover:bg-surface"
-              >
-                View Submission Instructions
-              </Link>
-            )}
+            <Link
+              href="/journals"
+              className="inline-flex rounded border border-border-hairline bg-white px-5 py-2.5 font-sans text-xs font-medium text-navy-900 hover:bg-surface"
+            >
+              Browse Journals
+            </Link>
           </div>
         </section>
       </div>

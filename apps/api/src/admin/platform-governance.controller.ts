@@ -15,7 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Prisma, ManuscriptStatus, ArticleType } from '@prisma/client';
+import { ArticleType, ManuscriptStatus, type Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { z } from 'zod';
 import {
@@ -24,6 +24,7 @@ import {
   type RequestAdminContext,
 } from '../common/decorators';
 import { ZodValidationPipe } from '../common/http';
+import { parseEnumFilter } from '../common/query';
 import { generateOpaqueToken, sha256Hex } from '../common/security';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
@@ -1219,8 +1220,8 @@ export class PlatformGovernanceController {
 
     const msWhere: Prisma.ManuscriptWhereInput = {
       ...(journalId ? { journalId } : {}),
-      ...(status ? { status: status as ManuscriptStatus } : {}),
-      ...(articleType ? { articleType: articleType as ArticleType } : {}),
+      status: parseEnumFilter(ManuscriptStatus, status, 'manuscript status'),
+      articleType: parseEnumFilter(ArticleType, articleType, 'article type'),
       ...(fromDate || toDate
         ? {
             createdAt: {
@@ -1498,8 +1499,9 @@ export class PlatformGovernanceController {
     if (toDate) toDate.setUTCHours(23, 59, 59, 999);
 
     const statusList = status
-      ? (status.split(',').map((s) => s.trim()).filter(Boolean) as ManuscriptStatus[])
-      : undefined;
+      ?.split(',')
+      .map((value) => parseEnumFilter(ManuscriptStatus, value, 'manuscript status'))
+      .filter((value) => value !== undefined);
 
     const rows = await this.prisma.manuscript.findMany({
       where: {
@@ -1552,14 +1554,7 @@ export class JournalAnalyticsController {
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    const isSuper = actor.roles.includes('SUPER_ADMIN');
-    const isChief = actor.roles.includes('CHIEF_EDITOR');
-    if (!isSuper && !isChief) {
-      throw new ForbiddenException('Journal analytics are restricted to Super Admin and assigned Chief Editors.');
-    }
-    if (!isSuper) {
-      assertJournalAccess(actor, journalId);
-    }
+    assertJournalAccess(actor, journalId, { allowedRoles: ['CHIEF_EDITOR'] });
 
     const journal = await this.prisma.journal.findFirst({
       where: { id: journalId, deletedAt: null },

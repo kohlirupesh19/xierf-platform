@@ -21,6 +21,7 @@ import {
   listPublishedBlogs,
   listSpecialIssues,
 } from '@/lib/api';
+import { safeHref } from '@/lib/urls';
 import { ArticleListItem } from '@/components/ArticleListItem';
 import { AnnouncementImage } from '@/components/AnnouncementImage';
 
@@ -67,9 +68,10 @@ export default async function XierfHomePage() {
               <span>XIERF &middot; Academic Publishing Platform</span>
             </div>
 
-            <h1 className="font-display text-[32px] font-medium leading-[1.22] tracking-normal text-[#050505] sm:text-[48px] sm:leading-[1.18] lg:text-[60px] lg:leading-[1.16]">
-              Advancing{' '}
-              <span className="rounded-[8px] bg-[#D8FD34] px-2 py-0.5 box-decoration-clone">Computation,</span>{' '}
+            <h1 className="font-display text-[32px] font-medium leading-[1.3] tracking-normal text-[#050505] sm:text-[48px] lg:text-[60px]">
+              {/* Above the highlight, whose background would otherwise cover the tail of the "g". */}
+              <span className="relative z-10">Advancing</span>{' '}
+              <span className="rounded-[8px] bg-[#D8FD34] px-2 box-decoration-clone">Computation,</span>{' '}
               Science, and Knowledge
             </h1>
 
@@ -297,9 +299,9 @@ export default async function XierfHomePage() {
                       </p>
                     )}
                   </div>
-                  {call.submissionUrl && (
+                  {safeHref(call.submissionUrl) && (
                     <a
-                      href={call.submissionUrl}
+                      href={safeHref(call.submissionUrl) ?? undefined}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="mt-5 inline-flex h-[38px] w-fit items-center gap-1.5 rounded-full bg-[#D8FD34] px-5 font-sans text-[12px] font-bold text-[#050505] ring-1 ring-[#050505] transition-transform hover:-translate-y-0.5"

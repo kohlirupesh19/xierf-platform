@@ -1,5 +1,6 @@
 import { Controller, Get, NotFoundException, Param, Query } from '@nestjs/common';
 import { Public } from '../common/decorators';
+import { parsePage } from '../common/query';
 import { PrismaService } from '../prisma/prisma.module';
 
 @Public()
@@ -8,13 +9,19 @@ export class PublicBlogsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async list(@Query('limit') limitRaw?: string) {
-    const limit = Math.max(1, Math.min(50, Number(limitRaw) || 24));
-    const items = await this.prisma.blogPost.findMany({
-      where: { isPublished: true },
-      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
-      take: limit,
-    });
+  async list(@Query('limit') limitRaw?: string, @Query('page') pageRaw?: string) {
+    const { page, limit, skip } = parsePage(pageRaw, limitRaw, { defaultLimit: 24, maxLimit: 50 });
+    const where = { isPublished: true };
+    const [total, items] = await Promise.all([
+      this.prisma.blogPost.count({ where }),
+      this.prisma.blogPost.findMany({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+        skip,
+        take: limit,
+        omit: { contentHtml: true },
+      }),
+    ]);
     return {
       data: items.map((b) => ({
         id: b.id,
@@ -27,6 +34,7 @@ export class PublicBlogsController {
         publishedAt: b.publishedAt?.toISOString() ?? b.createdAt.toISOString(),
         updatedAt: b.updatedAt.toISOString(),
       })),
+      meta: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
     };
   }
 

@@ -32,8 +32,6 @@ interface ArticleSummary {
   id: string;
   title: string;
   slug: string;
-  abstract: string;
-  keywords: string[];
   articleType: string;
   doi: string | null;
   pageRange: string | null;

@@ -1,8 +1,25 @@
 import { Controller, Get, NotFoundException, Param, Query } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
+import { parsePage } from '../common/query';
 import { PrismaService } from '../prisma/prisma.module';
 import { Public } from '../common/decorators';
 import { buildPublicMediaUrl } from '../common/media-url';
+import { PUBLIC_JOURNAL_INCLUDE, serializeJournalDetail, serializeJournalSummary } from './journal-serializer';
+import {
+  JOURNAL_REF_SELECT,
+  ON_PUBLIC_JOURNAL_OR_PLATFORM,
+  PUBLIC_ARTICLE_WHERE,
+  PUBLIC_ISSUE_WHERE,
+  PUBLIC_JOURNAL_WHERE,
+} from './public-filters';
+
+const MAX_COMPARED_JOURNALS = 200;
+
+const SPECIAL_ISSUE_INCLUDE = {
+  journal: { select: { id: true, name: true, acronym: true, slug: true } },
+  banner: { select: { id: true } },
+} satisfies Prisma.SpecialIssueInclude;
 
 @Public()
 @Controller('public')
@@ -12,73 +29,10 @@ export class MultiJournalPublicController {
     private readonly config: ConfigService,
   ) {}
 
-  private mediaUrl(id?: string | null) {
+  private readonly mediaUrl = (id?: string | null): string | null => {
     const base = this.config.get<string>('API_PUBLIC_URL') || 'http://localhost:4000';
     return buildPublicMediaUrl(base, id);
-  }
-
-  private serializeJournalSummary(j: any) {
-    return {
-      id: j.id,
-      name: j.name,
-      acronym: j.acronym,
-      standardAbbreviation: j.standardAbbreviation,
-      slug: j.slug,
-      shortDescription: j.shortDescription,
-      subjectCategories: j.subjectCategories || [],
-      logoUrl: this.mediaUrl(j.logo?.id),
-      coverImageUrl: this.mediaUrl(j.coverImage?.id),
-      issnPrint: j.issnPrint,
-      issnOnline: j.issnOnline,
-      publicationFrequency: j.publicationFrequency,
-      publishingModel: j.publishingModel,
-      peerReviewModel: j.peerReviewModel,
-      status: j.status,
-      displayOrder: j.displayOrder,
-      issueCount: j._count?.issues ?? 0,
-      articleCount: j._count?.articles ?? 0,
-    };
-  }
-
-  private serializeJournalDetail(j: any) {
-    return {
-      ...this.serializeJournalSummary(j),
-      fullDescription: j.fullDescription,
-      aims: j.aims,
-      scope: j.scope,
-      keywords: j.keywords || [],
-      coden: j.coden,
-      doiPrefix: j.doiPrefix,
-      publicationLanguage: j.publicationLanguage,
-      copyrightPolicy: j.copyrightPolicy,
-      licenseName: j.licenseName,
-      licenseUrl: j.licenseUrl,
-      archivingPolicy: j.archivingPolicy,
-      indexingInfo: j.indexingInfo,
-      acceptedArticleTypes: j.acceptedArticleTypes || [],
-      editorInChiefName: j.editorInChiefName,
-      managingEditorName: j.managingEditorName,
-      editorialEmail: j.editorialEmail,
-      contactInfo: j.contactInfo,
-      websiteUrl: j.websiteUrl,
-      googleFormUrl: j.googleFormUrl,
-      submissionsEnabled: j.submissionsEnabled,
-      submissionInstructions: j.submissionInstructions,
-      submissionNotice: j.submissionNotice,
-      apcFinalized: j.apcFinalized,
-      apcSubmissionFee: j.apcSubmissionFee,
-      apcAmount: j.apcAmount,
-      apcCurrency: j.apcCurrency,
-      apcWaiverPolicy: j.apcWaiverPolicy,
-      apcDiscountPolicy: j.apcDiscountPolicy,
-      apcRefundPolicy: j.apcRefundPolicy,
-      apcPaymentInstructions: j.apcPaymentInstructions,
-      specialIssuesEnabled: j.specialIssuesEnabled,
-      seoTitle: j.seoTitle,
-      seoDescription: j.seoDescription,
-      publishedAt: j.publishedAt?.toISOString?.() ?? null,
-    };
-  }
+  };
 
   @Get('publisher')
   async getPublisher() {
@@ -88,13 +42,14 @@ export class MultiJournalPublicController {
         where: { id: 'default' },
         include: { logo: { select: { id: true, storageKey: true } } },
       }),
-      this.prisma.journal.count({ where: { status: 'ACTIVE', isPublic: true, deletedAt: null } }),
-      this.prisma.issue.count({ where: { status: 'PUBLISHED' } }),
-      this.prisma.article.count({ where: { status: 'PUBLISHED', deletedAt: null } }),
+      this.prisma.journal.count({ where: PUBLIC_JOURNAL_WHERE }),
+      this.prisma.issue.count({ where: PUBLIC_ISSUE_WHERE }),
+      this.prisma.article.count({ where: { ...PUBLIC_ARTICLE_WHERE, status: 'PUBLISHED' } }),
       this.prisma.callForPapers.count({
         where: {
           status: 'PUBLISHED',
           deletedAt: null,
+          AND: [ON_PUBLIC_JOURNAL_OR_PLATFORM],
           OR: [{ submissionDeadline: null }, { submissionDeadline: { gte: now } }],
         },
       }),
@@ -133,13 +88,8 @@ export class MultiJournalPublicController {
     @Query('page') pageRaw?: string,
     @Query('limit') limitRaw?: string,
   ) {
-    const page = Math.max(1, Number.parseInt(pageRaw || '1', 10) || 1);
-    const limit = Math.min(50, Math.max(1, Number.parseInt(limitRaw || '24', 10) || 24));
-    const where: Record<string, unknown> = {
-      status: 'ACTIVE',
-      isPublic: true,
-      deletedAt: null,
-    };
+    const { page, limit, skip } = parsePage(pageRaw, limitRaw, { defaultLimit: 24, maxLimit: 50 });
+    const where: Prisma.JournalWhereInput = { ...PUBLIC_JOURNAL_WHERE };
     if (q?.trim()) {
       const term = q.trim();
       where.OR = [
@@ -165,21 +115,12 @@ export class MultiJournalPublicController {
       this.prisma.journal.findMany({
         where,
         orderBy,
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
-        include: {
-          logo: { select: { id: true, storageKey: true } },
-          coverImage: { select: { id: true, storageKey: true } },
-          _count: {
-            select: {
-              issues: { where: { status: 'PUBLISHED' } },
-              articles: { where: { status: 'PUBLISHED', deletedAt: null } },
-            },
-          },
-        },
+        include: PUBLIC_JOURNAL_INCLUDE,
       }),
       this.prisma.journal.findMany({
-        where: { status: 'ACTIVE', isPublic: true, deletedAt: null },
+        where: PUBLIC_JOURNAL_WHERE,
         select: { subjectCategories: true, publishingModel: true, publicationFrequency: true },
       }),
     ]);
@@ -189,7 +130,7 @@ export class MultiJournalPublicController {
     const frequencies = Array.from(new Set(allPublic.map((x) => x.publicationFrequency).filter(Boolean))).sort();
 
     return {
-      data: rows.map((r) => this.serializeJournalSummary(r)),
+      data: rows.map((r) => serializeJournalSummary(r, this.mediaUrl)),
       meta: {
         total,
         page,
@@ -200,29 +141,32 @@ export class MultiJournalPublicController {
     };
   }
 
+  /** Declared before `journals/:slug`; "compare" is a reserved journal slug. */
+  @Get('journals/compare')
+  async compareJournals() {
+    const rows = await this.prisma.journal.findMany({
+      where: PUBLIC_JOURNAL_WHERE,
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      take: MAX_COMPARED_JOURNALS,
+      include: PUBLIC_JOURNAL_INCLUDE,
+    });
+    return { data: rows.map((journal) => serializeJournalDetail(journal, this.mediaUrl)) };
+  }
+
   @Get('journals/:slug')
   async getJournal(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
-      include: {
-        logo: { select: { id: true, storageKey: true } },
-        coverImage: { select: { id: true, storageKey: true } },
-        _count: {
-          select: {
-            issues: { where: { status: 'PUBLISHED' } },
-            articles: { where: { status: 'PUBLISHED', deletedAt: null } },
-          },
-        },
-      },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
+      include: PUBLIC_JOURNAL_INCLUDE,
     });
     if (!j) throw new NotFoundException('Journal not found');
-    return this.serializeJournalDetail(j);
+    return serializeJournalDetail(j, this.mediaUrl);
   }
 
   @Get('journals/:slug/issues')
   async getJournalIssues(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
       select: { id: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
@@ -257,8 +201,8 @@ export class MultiJournalPublicController {
   @Get('journals/:slug/articles')
   async getJournalArticles(@Param('slug') slug: string, @Query('limit') limitRaw?: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
-      select: { id: true },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
+      select: JOURNAL_REF_SELECT,
     });
     if (!j) throw new NotFoundException('Journal not found');
     const limit = Math.min(50, Math.max(1, Number.parseInt(limitRaw || '20', 10) || 20));
@@ -300,6 +244,7 @@ export class MultiJournalPublicController {
         doi: a.doi,
         authors: a.articleAuthors.map((aa) => ({ fullName: aa.author.fullName })),
         pdfUrl: this.mediaUrl(a.articleFiles[0]?.mediaFile?.id),
+        journal: j,
       })),
     };
   }
@@ -307,7 +252,7 @@ export class MultiJournalPublicController {
   @Get('journals/:slug/editorial-board')
   async getJournalBoard(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
       select: { id: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
@@ -348,7 +293,7 @@ export class MultiJournalPublicController {
   @Get('journals/:slug/navigation')
   async getJournalNavigation(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
       select: { id: true, slug: true, footerConfig: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
@@ -359,7 +304,7 @@ export class MultiJournalPublicController {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
       }),
       this.prisma.journalPage.findMany({
-        where: { journalId: j.id, isPublished: true, isVisibleInNav: true, headingId: { not: null } },
+        where: { journalId: j.id, scope: 'JOURNAL', isPublished: true, isVisibleInNav: true, headingId: { not: null } },
         orderBy: [{ displayOrder: 'asc' }, { title: 'asc' }],
         select: { id: true, slug: true, title: true, headingId: true, displayOrder: true, isCustom: true },
       }),
@@ -385,7 +330,7 @@ export class MultiJournalPublicController {
   @Get('journals/:slug/pages')
   async listJournalPages(@Param('slug') slug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
       select: { id: true, slug: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
@@ -515,14 +460,14 @@ export class MultiJournalPublicController {
   @Get('journals/:slug/pages/:pageSlug')
   async getJournalPolicyPage(@Param('slug') slug: string, @Param('pageSlug') pageSlug: string) {
     const j = await this.prisma.journal.findFirst({
-      where: { slug, status: 'ACTIVE', isPublic: true, deletedAt: null },
+      where: { slug, ...PUBLIC_JOURNAL_WHERE },
       select: { id: true, slug: true },
     });
     if (!j) throw new NotFoundException('Journal not found');
 
     // Journal-specific override or custom page first
     const journalPage = await this.prisma.journalPage.findFirst({
-      where: { journalId: j.id, slug: `${j.slug}__${pageSlug}` },
+      where: { journalId: j.id, scope: 'JOURNAL', slug: `${j.slug}__${pageSlug}` },
     });
     if (journalPage) {
       // Explicit draft override hides the page from public access
@@ -536,7 +481,7 @@ export class MultiJournalPublicController {
 
     // Fallback to published global template
     const globalPage = await this.prisma.journalPage.findFirst({
-      where: { journalId: null, slug: pageSlug, isPublished: true },
+      where: { journalId: null, scope: 'JOURNAL_TEMPLATE', slug: pageSlug, isPublished: true },
     });
     if (!globalPage) throw new NotFoundException('Page not found');
     return {
@@ -553,7 +498,9 @@ export class MultiJournalPublicController {
       where: {
         status: 'PUBLISHED',
         deletedAt: null,
-        ...(journalSlug ? { journal: { slug: journalSlug, isPublic: true } } : {}),
+        ...(journalSlug
+          ? { journal: { slug: journalSlug, ...PUBLIC_JOURNAL_WHERE } }
+          : { AND: [ON_PUBLIC_JOURNAL_OR_PLATFORM] }),
         OR: [{ submissionDeadline: null }, { submissionDeadline: { gte: now } }],
       },
       orderBy: [{ submissionDeadline: 'asc' }, { publishedAt: 'desc' }],
@@ -586,32 +533,41 @@ export class MultiJournalPublicController {
       where: {
         status: 'PUBLISHED',
         deletedAt: null,
-        journal: { status: 'ACTIVE', isPublic: true, deletedAt: null, ...(journalSlug ? { slug: journalSlug } : {}) },
+        journal: { ...PUBLIC_JOURNAL_WHERE, ...(journalSlug ? { slug: journalSlug } : {}) },
       },
       orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        journal: { select: { id: true, name: true, acronym: true, slug: true } },
-        banner: { select: { id: true, storageKey: true } },
-      },
+      include: SPECIAL_ISSUE_INCLUDE,
     });
+    return { data: rows.map((r) => this.serializeSpecialIssue(r)) };
+  }
+
+  @Get('special-issues/:slug')
+  async getSpecialIssue(@Param('slug') slug: string) {
+    const row = await this.prisma.specialIssue.findFirst({
+      where: { slug, status: { in: ['PUBLISHED', 'CLOSED'] }, deletedAt: null, journal: PUBLIC_JOURNAL_WHERE },
+      include: SPECIAL_ISSUE_INCLUDE,
+    });
+    if (!row) throw new NotFoundException('Special issue not found');
+    return this.serializeSpecialIssue(row);
+  }
+
+  private serializeSpecialIssue(r: Prisma.SpecialIssueGetPayload<{ include: typeof SPECIAL_ISSUE_INCLUDE }>) {
     return {
-      data: rows.map((r) => ({
-        id: r.id,
-        journalId: r.journalId,
-        journal: r.journal,
-        title: r.title,
-        slug: r.slug,
-        guestEditors: r.guestEditors,
-        description: r.description,
-        aimsAndScope: r.aimsAndScope,
-        keywords: r.keywords,
-        submissionDeadline: r.submissionDeadline?.toISOString() ?? null,
-        submissionInstructions: r.submissionInstructions,
-        submissionUrl: r.submissionUrl,
-        bannerUrl: this.mediaUrl(r.banner?.id),
-        status: r.status,
-        publishedAt: r.publishedAt?.toISOString() ?? null,
-      })),
+      id: r.id,
+      journalId: r.journalId,
+      journal: r.journal,
+      title: r.title,
+      slug: r.slug,
+      guestEditors: r.guestEditors,
+      description: r.description,
+      aimsAndScope: r.aimsAndScope,
+      keywords: r.keywords,
+      submissionDeadline: r.submissionDeadline?.toISOString() ?? null,
+      submissionInstructions: r.submissionInstructions,
+      submissionUrl: r.submissionUrl,
+      bannerUrl: this.mediaUrl(r.banner?.id),
+      status: r.status,
+      publishedAt: r.publishedAt?.toISOString() ?? null,
     };
   }
 }

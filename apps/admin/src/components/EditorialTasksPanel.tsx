@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, Plus, Trash2, Users } from 'lucide-react';
-import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
+import { apiRequest, ApiError, formatDateOnly, isAbortError } from '@/lib/api';
 
 interface TaskRow {
   id: string;
@@ -96,13 +96,14 @@ export function EditorialTasksPanel({
     if (preselectedUserId) setAssignedToId(preselectedUserId);
   }, [preselectedUserId]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!journalId) return;
     try {
       const qs = new URLSearchParams({ scope });
       if (statusFilter !== 'ALL') qs.set('status', statusFilter);
       const res = await apiRequest<{ data: TaskRow[]; workload: MemberWorkload[] }>(
         `/editorial/journals/${journalId}/tasks?${qs.toString()}`,
+        { signal },
       );
       setTasks(res.data);
       setWorkload(res.workload);
@@ -118,12 +119,15 @@ export function EditorialTasksPanel({
         });
       }
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Unable to load tasks.');
     }
   }, [journalId, scope, statusFilter, isReviewerScope]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   function applyTemplate(tpl: { taskType: string; title: string; targetUrl: string }) {

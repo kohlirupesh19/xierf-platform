@@ -10,7 +10,8 @@ export function getPortalMode(): PortalMode {
 }
 
 export function isDevAuthDisabledClient(): boolean {
-  return process.env.NEXT_PUBLIC_DEV_DISABLE_AUTH === 'true';
+  // Both values are fixed at build time, so a production bundle can never contain a working bypass.
+  return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_DEV_DISABLE_AUTH === 'true';
 }
 
 export function getActiveDevRole(): DevRole {

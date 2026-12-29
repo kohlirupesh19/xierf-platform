@@ -1,68 +1,43 @@
 import { revalidatePath, revalidateTag } from 'next/cache';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
+import { CACHE_TAGS } from '@/lib/api';
 
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ab.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ab, bb);
+const MAX_PATHS = 100;
+const MAX_TAGS = 50;
+
+/** Comparing digests keeps the check constant-time without revealing the secret's length. */
+function secretsMatch(provided: string, expected: string): boolean {
+  const digest = (value: string): Buffer => crypto.createHash('sha256').update(value).digest();
+  return crypto.timingSafeEqual(digest(provided), digest(expected));
 }
 
-export async function POST(req: NextRequest) {
-  const configuredSecret = process.env.REVALIDATE_SECRET;
-  const providedSecret = req.headers.get('x-revalidate-secret') || '';
+function stringItems(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item.length > 0).slice(0, limit);
+}
 
-  if (!configuredSecret || !providedSecret || !safeEqual(configuredSecret, providedSecret)) {
+export async function POST(req: NextRequest): Promise<NextResponse> {
+  const configuredSecret = process.env.REVALIDATE_SECRET;
+  const providedSecret = req.headers.get('x-revalidate-secret');
+  if (!configuredSecret || !providedSecret || !secretsMatch(providedSecret, configuredSecret)) {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
 
+  let body: unknown;
   try {
-    const body = (await req.json()) as { paths?: string[]; tags?: string[] };
-    const paths = Array.isArray(body.paths) ? body.paths.slice(0, 100) : [];
-    const tags = Array.isArray(body.tags) ? body.tags.slice(0, 50) : [];
-
-    for (const p of paths) {
-      if (typeof p === 'string' && p.startsWith('/')) {
-        revalidatePath(p);
-      }
-    }
-    for (const t of tags) {
-      if (typeof t === 'string' && t.length > 0) {
-        revalidateTag(t);
-      }
-    }
-
-    // Refresh RootLayout (dynamic navigation, settings, header, footer) + all shared tags
-    revalidatePath('/', 'layout');
-    revalidatePath('/news');
-    revalidatePath('/blogs');
-    revalidatePath('/journals');
-    revalidatePath('/journals/compare');
-    revalidatePath('/calls-for-papers');
-    revalidatePath('/special-issues');
-    revalidatePath('/articles');
-    revalidatePath('/current-issue');
-    revalidatePath('/archives');
-    revalidatePath('/editorial-team');
-    revalidatePath('/about');
-    revalidatePath('/aim-and-scope');
-    revalidatePath('/submission');
-    revalidatePath('/contact');
-    revalidateTag('publisher');
-    revalidateTag('journals');
-    revalidateTag('calls');
-    revalidateTag('special-issues');
-    revalidateTag('issues');
-    revalidateTag('articles');
-    revalidateTag('journal-settings');
-    revalidateTag('pages');
-    revalidateTag('editorial');
-    revalidateTag('announcements');
-    revalidateTag('blogs');
-
-    return NextResponse.json({ revalidated: true, paths, tags });
+    body = await req.json();
   } catch {
     return NextResponse.json({ message: 'Invalid request body' }, { status: 400 });
   }
+  const payload = (body && typeof body === 'object' ? body : {}) as { paths?: unknown; tags?: unknown };
+  const paths = stringItems(payload.paths, MAX_PATHS).filter((path) => path.startsWith('/'));
+  const tags = stringItems(payload.tags, MAX_TAGS);
+
+  // Navigation, footers and journal details appear on every page, so any change refreshes all shared data.
+  new Set([...CACHE_TAGS, ...tags]).forEach((tag) => revalidateTag(tag));
+  paths.forEach((path) => revalidatePath(path));
+  revalidatePath('/', 'layout');
+
+  return NextResponse.json({ revalidated: true, paths, tags });
 }

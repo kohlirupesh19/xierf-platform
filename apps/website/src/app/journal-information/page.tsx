@@ -1,4 +1,4 @@
-import { getJournalSettings, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, listMainWebsitePolicies } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export const metadata = {
 export default async function JournalInformationPage() {
   const [settings, pages] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
   ]);
 
   const rows: Array<{ label: string; value: string }> = [

@@ -15,7 +15,8 @@ import {
   Target,
   Users,
 } from 'lucide-react';
-import { getJournalSettings, getPublisher, listPublicJournals, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, getPublisher, listPublicJournals, listMainWebsitePolicies } from '@/lib/api';
+import { mailtoHref } from '@/lib/urls';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
 export const dynamic = 'force-dynamic';
@@ -124,7 +125,7 @@ const PILLARS = [
 export default async function AboutXierfPage() {
   const [settings, pages, publisher, journalsRes] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
     getPublisher(),
     listPublicJournals({ limit: '12' }),
   ]);
@@ -338,7 +339,7 @@ export default async function AboutXierfPage() {
               {contactEmail && (
                 <p className="inline-flex items-center gap-2 font-sans text-xs font-medium text-[#D8FD34]">
                   <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                  <a href={`mailto:${contactEmail}`} className="hover:underline">
+                  <a href={mailtoHref(contactEmail) ?? undefined} className="hover:underline">
                     {contactEmail}
                   </a>
                 </p>

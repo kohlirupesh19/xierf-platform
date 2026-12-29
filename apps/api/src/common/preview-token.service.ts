@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { derivePurposeKey, resolveMasterEncryptionKey } from './security';
 
 export interface PreviewPayload {
   kind: 'issue' | 'article' | 'journal';
@@ -9,15 +10,24 @@ export interface PreviewPayload {
 }
 
 @Injectable()
-export class PreviewTokenService {
+export class PreviewTokenService implements OnModuleInit {
+  private signingKey: string | null = null;
+
   constructor(private readonly config: ConfigService) {}
 
+  onModuleInit(): void {
+    this.getSigningKey();
+  }
+
   private getSigningKey(): string {
-    return (
+    if (this.signingKey) return this.signingKey;
+    const raw =
+      this.config.get<string>('PREVIEW_TOKEN_SECRET') ||
       this.config.get<string>('ENCRYPTION_KEY') ||
-      this.config.get<string>('REVALIDATE_SECRET') ||
-      'dev-only-preview-signing-key-ijfma'
-    );
+      this.config.get<string>('REVALIDATE_SECRET');
+    const master = resolveMasterEncryptionKey(raw, this.config.get<string>('NODE_ENV'));
+    this.signingKey = derivePurposeKey(master, 'preview-hmac');
+    return this.signingKey;
   }
 
   signToken(
@@ -50,7 +60,9 @@ export class PreviewTokenService {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
 
     try {
-      const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as PreviewPayload;
+      const parsed = JSON.parse(
+        Buffer.from(payloadB64, 'base64url').toString('utf8'),
+      ) as PreviewPayload;
       if (
         (parsed.kind !== 'issue' && parsed.kind !== 'article' && parsed.kind !== 'journal') ||
         typeof parsed.id !== 'string' ||

@@ -8,6 +8,7 @@ import {
   getPublicJournal,
   listCallsForPapers,
 } from '@/lib/api';
+import { safeHref } from '@/lib/urls';
 import { JournalSubNav } from '@/components/JournalSubNav';
 import { IssueCover } from '@/components/IssueCover';
 import { ArticleListItem } from '@/components/ArticleListItem';
@@ -225,9 +226,9 @@ export default async function JournalHomePage({ params }: { params: Promise<{ sl
                       Deadline: {formatDate(c.submissionDeadline)}
                     </p>
                   )}
-                  {c.submissionUrl && (
+                  {safeHref(c.submissionUrl) && (
                     <a
-                      href={c.submissionUrl}
+                      href={safeHref(c.submissionUrl) ?? undefined}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="mt-3 inline-flex items-center gap-1 font-sans text-xs font-medium text-accent-blue hover:underline"

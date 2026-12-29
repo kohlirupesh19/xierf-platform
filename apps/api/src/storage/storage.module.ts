@@ -11,18 +11,22 @@ import { ConfigService } from '@nestjs/config';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import {
   detectAllowedFileType,
   isValidSafeStorageKey,
   sha256Hex,
 } from '../common/security';
+
+export type StorageProvider = 'local' | 's3';
 
 export interface StoredObjectResult {
   storageKey: string;
@@ -38,6 +42,7 @@ export class StorageService {
   private readonly provider: 'local' | 's3';
   private readonly localBaseDir: string;
   private readonly maxBytes: number;
+  private readonly serverSideEncryption: boolean;
   private readonly s3Client: S3Client | null = null;
   private readonly s3Bucket: string | null = null;
 
@@ -48,6 +53,8 @@ export class StorageService {
     );
     const maxMb = Number(this.config.get<string>('MAX_UPLOAD_MB') || 25);
     this.maxBytes = Math.max(1, Math.min(100, maxMb)) * 1024 * 1024;
+
+    this.serverSideEncryption = this.config.get<string>('S3_SSE_ENABLED') === 'true';
 
     if (this.provider === 's3') {
       const bucket = this.config.get<string>('S3_BUCKET');
@@ -112,7 +119,8 @@ export class StorageService {
           Key: storageKey,
           Body: buffer,
           ContentType: detected.mimeType,
-          ServerSideEncryption: 'AES256',
+          // Many S3-compatible servers (including default MinIO) reject this header, so it is opt-in.
+          ...(this.serverSideEncryption ? { ServerSideEncryption: 'AES256' as const } : {}),
           Metadata: { sha256: sha256Checksum },
         }),
       );
@@ -137,23 +145,21 @@ export class StorageService {
     };
   }
 
-  async readFileBuffer(storageKey: string, provider = this.provider): Promise<Buffer> {
+  /** Opens a stored file for streaming so large PDFs are never held in memory. */
+  async openReadStream(storageKey: string, provider: StorageProvider = this.provider): Promise<Readable> {
     if (!isValidSafeStorageKey(storageKey)) {
       throw new BadRequestException('Invalid storage key');
     }
 
-    if (provider === 's3' && this.s3Client && this.s3Bucket) {
+    if (provider === 's3') {
+      if (!this.s3Client || !this.s3Bucket) {
+        this.logger.error(`File ${storageKey} is stored in S3, but S3 storage is not configured`);
+        throw new NotFoundException('Stored file could not be retrieved');
+      }
       try {
-        const res = await this.s3Client.send(
-          new GetObjectCommand({ Bucket: this.s3Bucket, Key: storageKey }),
-        );
-        const body = res.Body as Readable | undefined;
-        if (!body) throw new NotFoundException('File not found in object storage');
-        const chunks: Buffer[] = [];
-        for await (const chunk of body) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        }
-        return Buffer.concat(chunks);
+        const res = await this.s3Client.send(new GetObjectCommand({ Bucket: this.s3Bucket, Key: storageKey }));
+        if (!res.Body) throw new NotFoundException('File not found in object storage');
+        return res.Body as Readable;
       } catch (err) {
         if (err instanceof NotFoundException) throw err;
         this.logger.error(`S3 read failed for ${storageKey}: ${(err as Error).message}`);
@@ -162,19 +168,17 @@ export class StorageService {
     }
 
     const safePath = this.resolveLocalSafePath(storageKey);
-    try {
-      return await fs.readFile(safePath);
-    } catch {
-      throw new NotFoundException('Stored file not found');
-    }
+    // Checked up front: a stream error after headers are sent could not become a 404.
+    if (!(await this.exists(storageKey, 'local'))) throw new NotFoundException('Stored file not found');
+    return createReadStream(safePath);
   }
 
-  async exists(storageKey: string, provider = this.provider): Promise<boolean> {
+  async exists(storageKey: string, provider: StorageProvider = this.provider): Promise<boolean> {
     if (!isValidSafeStorageKey(storageKey)) return false;
     if (provider === 's3' && this.s3Client && this.s3Bucket) {
       try {
         await this.s3Client.send(
-          new GetObjectCommand({ Bucket: this.s3Bucket, Key: storageKey }),
+          new HeadObjectCommand({ Bucket: this.s3Bucket, Key: storageKey }),
         );
         return true;
       } catch {
@@ -189,7 +193,7 @@ export class StorageService {
     }
   }
 
-  async deleteFile(storageKey: string, provider = this.provider): Promise<void> {
+  async deleteFile(storageKey: string, provider: StorageProvider = this.provider): Promise<void> {
     if (!isValidSafeStorageKey(storageKey)) return;
     if (provider === 's3' && this.s3Client && this.s3Bucket) {
       await this.s3Client.send(

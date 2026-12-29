@@ -8,7 +8,7 @@ export default function EditArticlePage() {
   const { id } = useParams<{ id: string }>();
   return (
     <DashboardShell title="Edit Article" breadcrumb="Articles">
-      <ArticleEditor articleId={id} />
+      <ArticleEditor key={id} articleId={id} />
     </DashboardShell>
   );
 }

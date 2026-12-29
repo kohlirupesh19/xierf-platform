@@ -7,6 +7,7 @@ import {
   ReviewerController,
 } from './editorial.controller';
 import { EditorialTasksController } from './editorial-tasks.controller';
+import { ManuscriptAccessService } from './manuscript-access.service';
 
 @Module({
   imports: [AuthModule],
@@ -17,5 +18,6 @@ import { EditorialTasksController } from './editorial-tasks.controller';
     EditorialOverviewController,
     EditorialTasksController,
   ],
+  providers: [ManuscriptAccessService],
 })
 export class EditorialModule {}

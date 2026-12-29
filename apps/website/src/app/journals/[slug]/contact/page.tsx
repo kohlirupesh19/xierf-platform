@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { getPublicJournal } from '@/lib/api';
+import { mailtoHref } from '@/lib/urls';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +21,7 @@ export default async function JournalContactPage({ params }: { params: Promise<{
               {journal.editorialEmail && (
                 <p>
                   <strong>Editorial Office:</strong>{' '}
-                  <a href={`mailto:${journal.editorialEmail}`} className="text-accent-blue hover:underline">
+                  <a href={mailtoHref(journal.editorialEmail) ?? undefined} className="text-accent-blue hover:underline">
                     {journal.editorialEmail}
                   </a>
                 </p>

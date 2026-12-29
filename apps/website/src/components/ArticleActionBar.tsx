@@ -2,15 +2,19 @@
 
 import { useState } from 'react';
 import { Check, Copy, Download, Quote, Share2 } from 'lucide-react';
+import { doiHref } from '@/lib/urls';
 
 export function ArticleActionBar({
   title,
-  pdfUrl,
+  pdfDownloadUrl,
   doi,
+  shareable,
 }: {
   title: string;
-  pdfUrl: string | null;
+  pdfDownloadUrl: string | null;
   doi: string | null;
+  /** False in draft previews, whose address contains a private access token. */
+  shareable: boolean;
 }) {
   const [doiCopied, setDoiCopied] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -18,7 +22,7 @@ export function ArticleActionBar({
   async function handleCopyDoi() {
     if (!doi) return;
     try {
-      await navigator.clipboard.writeText(`https://doi.org/${doi}`);
+      await navigator.clipboard.writeText(doiHref(doi));
       setDoiCopied(true);
       setTimeout(() => setDoiCopied(false), 2000);
     } catch {
@@ -47,9 +51,9 @@ export function ArticleActionBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2.5 border-b border-border-hairline py-4">
-      {pdfUrl && (
+      {pdfDownloadUrl && (
         <a
-          href={`${pdfUrl}?download=1`}
+          href={pdfDownloadUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2 rounded bg-navy-900 px-4 py-2 font-sans text-sm font-medium text-white transition-colors hover:bg-navy-800"
@@ -82,18 +86,20 @@ export function ArticleActionBar({
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={() => void handleShare()}
-        className="inline-flex items-center gap-2 rounded border border-border-hairline bg-white px-4 py-2 font-sans text-sm font-medium text-navy-900 transition-colors hover:bg-surface"
-      >
-        {shareCopied ? (
-          <Check className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-        ) : (
-          <Share2 className="h-4 w-4" aria-hidden="true" />
-        )}
-        <span>{shareCopied ? 'Link Copied' : 'Share Article'}</span>
-      </button>
+      {shareable && (
+        <button
+          type="button"
+          onClick={() => void handleShare()}
+          className="inline-flex items-center gap-2 rounded border border-border-hairline bg-white px-4 py-2 font-sans text-sm font-medium text-navy-900 transition-colors hover:bg-surface"
+        >
+          {shareCopied ? (
+            <Check className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+          ) : (
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>{shareCopied ? 'Link Copied' : 'Share Article'}</span>
+        </button>
+      )}
     </div>
   );
 }

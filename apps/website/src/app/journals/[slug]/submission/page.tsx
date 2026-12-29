@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { ExternalLink, Mail } from 'lucide-react';
-import { getPublicJournal, resolveSubmissionTarget } from '@/lib/api';
+import { getPublicJournal } from '@/lib/api';
+import { resolveSubmissionTarget } from '@/lib/urls';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
 export const dynamic = 'force-dynamic';

@@ -65,9 +65,74 @@ export const optionalDoiSchema = z
   ])
   .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
 
+export const ISO_DATE_INPUT_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+export const RESERVED_JOURNAL_SLUGS = new Set([
+  'compare',
+  'new',
+  'api',
+  'admin',
+  'login',
+  'preview',
+  'policies',
+  'search',
+  'articles',
+  'archives',
+]);
+
+export const safeInternalPathSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (val) =>
+      val.startsWith('/') &&
+      !val.startsWith('//') &&
+      !val.startsWith('/\\') &&
+      !/[\r\n\x00-\x1f]/.test(val),
+    'Must be a safe internal path starting with /',
+  );
+
+export const optionalSafeInternalPathSchema = z
+  .union([safeInternalPathSchema, z.literal(''), z.null(), z.undefined()])
+  .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
+
+export const optionalOrcidSchema = z
+  .union([
+    z
+      .string()
+      .trim()
+      .refine(
+        (val) => ORCID_ID_REGEX.test(val) || ORCID_URL_REGEX.test(val),
+        'ORCID must be 0000-0000-0000-0000 or https://orcid.org/0000-0000-0000-0000',
+      ),
+    z.literal(''),
+    z.null(),
+    z.undefined(),
+  ])
+  .transform((val) => (val && val.trim().length > 0 ? val.trim() : null));
+
+export const editorialDelegationsOverrideSchema = z
+  .object({
+    canViewAllManuscripts: z.boolean().optional(),
+    canScreenManuscripts: z.boolean().optional(),
+    canAssignEditors: z.boolean().optional(),
+    canInviteReviewers: z.boolean().optional(),
+    canViewReviewReports: z.boolean().optional(),
+    canSubmitRecommendations: z.boolean().optional(),
+    canIssueFinalDecisions: z.boolean().optional(),
+  })
+  .strict();
+
 export const optionalDateStringSchema = z
   .union([
-    z.string().trim().refine((val) => !Number.isNaN(Date.parse(val)), 'Invalid date'),
+    z
+      .string()
+      .trim()
+      .refine(
+        (val) => ISO_DATE_INPUT_REGEX.test(val) && !Number.isNaN(Date.parse(val)),
+        'Invalid ISO date (expected YYYY-MM-DD or ISO-8601 timestamp)',
+      ),
     z.literal(''),
     z.null(),
     z.undefined(),
@@ -144,36 +209,44 @@ export const selfRegisterSchema = z.object({
   country: z.string().trim().max(100).optional().nullable(),
   researchInterests: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
   subjectAreas: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
-  orcid: z.string().trim().max(80).optional().nullable(),
+  orcid: optionalOrcidSchema,
   termsAccepted: z.literal(true, {
     errorMap: () => ({ message: 'You must accept the terms and privacy notice' }),
   }),
 });
 
-export const createInvitationSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
-  fullName: z.string().trim().min(2).max(140),
-  roleName: z.enum([
-    'PUBLISHER_ADMIN',
-    'JOURNAL_ADMIN',
-    'CHIEF_EDITOR',
-    'MANAGING_EDITOR',
-    'EDITOR',
-    'EDITORIAL_BOARD',
-    'CONTENT_ADMIN',
-    'CONTENT_EDITOR',
-    'READ_ONLY_AUDITOR',
-    'REVIEWER',
-  ]),
-  designation: z.string().trim().max(120).optional().nullable(),
-  expertise: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
-  journalId: z.string().uuid().optional().nullable(),
-  permissionsOverride: z.record(z.string(), z.boolean()).optional().nullable(),
-  appointmentStart: optionalDateStringSchema,
-  appointmentEnd: optionalDateStringSchema,
-  message: z.string().trim().max(1000).optional().nullable(),
-  expiryDays: z.coerce.number().int().min(1).max(30).optional().default(7),
-});
+export const createInvitationSchema = z
+  .object({
+    email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+    fullName: z.string().trim().min(2).max(140),
+    roleName: z.enum([
+      'PUBLISHER_ADMIN',
+      'JOURNAL_ADMIN',
+      'CHIEF_EDITOR',
+      'MANAGING_EDITOR',
+      'EDITOR',
+      'EDITORIAL_BOARD',
+      'CONTENT_ADMIN',
+      'CONTENT_EDITOR',
+      'READ_ONLY_AUDITOR',
+      'REVIEWER',
+    ]),
+    designation: z.string().trim().max(120).optional().nullable(),
+    expertise: z.array(z.string().trim().min(1).max(80)).max(20).optional().default([]),
+    journalId: z.string().uuid().optional().nullable(),
+    permissionsOverride: editorialDelegationsOverrideSchema.optional().nullable(),
+    appointmentStart: optionalDateStringSchema,
+    appointmentEnd: optionalDateStringSchema,
+    message: z.string().trim().max(1000).optional().nullable(),
+    expiryDays: z.coerce.number().int().min(1).max(30).optional().default(7),
+  })
+  .refine(
+    (d) =>
+      !d.appointmentStart ||
+      !d.appointmentEnd ||
+      Date.parse(d.appointmentEnd) >= Date.parse(d.appointmentStart),
+    { message: 'Appointment end date must be on or after start date', path: ['appointmentEnd'] },
+  );
 
 export const acceptInvitationSchema = z.object({
   token: z.string().min(24).max(256),
@@ -189,7 +262,7 @@ export const acceptInvitationSchema = z.object({
     .nullable(),
   institution: z.string().trim().max(220).optional().nullable(),
   country: z.string().trim().max(100).optional().nullable(),
-  orcid: z.string().trim().max(80).optional().nullable(),
+  orcid: optionalOrcidSchema,
 });
 
 export const updateProfileSchema = z.object({
@@ -200,7 +273,7 @@ export const updateProfileSchema = z.object({
   biography: z.string().trim().max(3000).optional().nullable(),
   researchInterests: z.array(z.string().trim().min(1).max(80)).max(25).optional(),
   subjectAreas: z.array(z.string().trim().min(1).max(100)).max(25).optional(),
-  orcid: z.string().trim().max(80).optional().nullable(),
+  orcid: optionalOrcidSchema,
   reviewerAvailable: z.boolean().optional(),
   maxActiveReviews: z.coerce.number().int().min(1).max(20).optional(),
 });
@@ -268,7 +341,8 @@ export const changePasswordSchema = z.object({
 });
 
 export const mfaDisableSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
+  currentPassword: z.string().max(128).optional(),
+  totpCode: z.string().trim().regex(/^\d{6}$/).optional(),
   method: z.enum(['EMAIL_OTP', 'TOTP']).optional(),
 });
 
@@ -326,7 +400,7 @@ export const createAdminUserSchema = z.object({
     .nullable(),
   fullName: z.string().trim().min(2).max(120),
   password: passwordSchema,
-  roles: z.array(ALL_ROLE_ENUM).min(1, 'Assign at least one role'),
+  roles: z.array(ALL_ROLE_ENUM).min(1, 'Assign at least one role').max(12),
   journalIds: z.array(z.string().uuid()).max(200).optional().default([]),
   emailVerified: z.boolean().optional(),
   sendVerificationEmail: z.boolean().optional(),
@@ -345,8 +419,20 @@ export const updateAdminUserSchema = z.object({
     .nullable(),
   isActive: z.boolean().optional(),
   emailVerified: z.boolean().optional(),
-  accountStatus: z.enum(['ACTIVE', 'PENDING_VERIFICATION', 'SUSPENDED', 'LOCKED']).optional(),
-  roles: z.array(ALL_ROLE_ENUM).min(1).optional(),
+  accountStatus: z
+    .enum([
+      'ACTIVE',
+      'INVITED',
+      'PENDING_VERIFICATION',
+      'EMAIL_VERIFIED',
+      'PENDING_APPROVAL',
+      'SUSPENDED',
+      'DEACTIVATED',
+      'LOCKED',
+      'RECOVERY_PENDING',
+    ])
+    .optional(),
+  roles: z.array(ALL_ROLE_ENUM).min(1).max(12).optional(),
 });
 
 // --- Volumes ---
@@ -391,7 +477,7 @@ export const createIssueSchema = z.object({
 export const updateIssueSchema = createIssueSchema.partial();
 
 export const reorderIssueArticlesSchema = z.object({
-  articleIds: z.array(z.string().uuid()).min(1),
+  articleIds: z.array(z.string().uuid()).min(1).max(500),
 });
 
 export const addArticleToIssueSchema = z.object({
@@ -490,8 +576,8 @@ export const createArticleSchema = z.object({
   aiDisclosure: z.string().trim().max(3000).optional().nullable(),
   mainPdfId: z.string().uuid().optional().nullable(),
   thumbnailImageId: z.string().uuid().optional().nullable(),
-  authors: z.array(articleAuthorInputSchema).default([]),
-  references: z.array(articleReferenceInputSchema).default([]),
+  authors: z.array(articleAuthorInputSchema).max(100).default([]),
+  references: z.array(articleReferenceInputSchema).max(500).default([]),
 });
 
 export const updateArticleSchema = createArticleSchema.partial().extend({
@@ -526,12 +612,13 @@ export const createEditorialMemberSchema = z.object({
   role: editorialRoleSchema,
   displayOrder: z.coerce.number().int().min(0).default(0),
   isActive: z.boolean().default(true),
+  isPublished: z.boolean().default(false),
 });
 
 export const updateEditorialMemberSchema = createEditorialMemberSchema.partial();
 
 export const reorderEditorialMembersSchema = z.object({
-  orderedIds: z.array(z.string().uuid()).min(1),
+  orderedIds: z.array(z.string().uuid()).min(1).max(500),
 });
 
 // --- Pages ---
@@ -611,7 +698,10 @@ export const updateJournalSettingsSchema = z.object({
   apcRefundPolicy: z.string().trim().max(3000).optional().nullable(),
   apcPaymentInstructions: z.string().trim().max(3000).optional().nullable(),
   specialIssuesEnabled: z.boolean().optional(),
-  socialLinks: z.record(z.string().max(40), safeHttpUrlSchema).optional(),
+  socialLinks: z
+    .record(z.string().trim().min(1).max(40), safeHttpUrlSchema)
+    .refine((obj) => Object.keys(obj).length <= 20, 'Maximum 20 social links')
+    .optional(),
   footerDescription: z.string().trim().max(1200).optional().nullable(),
   seoDefaultTitle: z.string().trim().max(160).optional().nullable(),
   seoDefaultDescription: z.string().trim().max(320).optional().nullable(),
@@ -649,7 +739,10 @@ export const updatePublisherSchema = z.object({
   defaultTimezone: z.string().trim().max(80).optional(),
   seoDefaultTitle: z.string().trim().max(180).optional().nullable(),
   seoDefaultDescription: z.string().trim().max(360).optional().nullable(),
-  socialLinks: z.record(z.string(), z.string()).optional(),
+  socialLinks: z
+    .record(z.string().trim().min(1).max(40), safeHttpUrlSchema)
+    .refine((obj) => Object.keys(obj).length <= 20, 'Maximum 20 social links')
+    .optional(),
 });
 
 export const journalStatusSchema = z.enum(['DRAFT', 'ACTIVE', 'ARCHIVED']);
@@ -658,7 +751,12 @@ export const createJournalSchema = z.object({
   name: z.string().trim().min(3).max(240),
   acronym: z.string().trim().min(2).max(24).toUpperCase(),
   standardAbbreviation: z.string().trim().min(2).max(160),
-  slug: z.string().trim().regex(SLUG_REGEX, 'Slug must use lowercase letters, numbers, and hyphens').max(120),
+  slug: z
+    .string()
+    .trim()
+    .regex(SLUG_REGEX, 'Slug must use lowercase letters, numbers, and hyphens')
+    .max(120)
+    .refine((s) => !RESERVED_JOURNAL_SLUGS.has(s), 'This slug is reserved by a system route'),
   shortDescription: z.string().trim().max(800).optional().nullable(),
   fullDescription: z.string().trim().max(10000).optional().nullable(),
   aims: z.string().trim().max(6000).optional().nullable(),
@@ -738,7 +836,7 @@ export const createCallForPapersSchema = z.object({
 export const updateCallForPapersSchema = createCallForPapersSchema.partial();
 
 export const assignUserJournalsSchema = z.object({
-  journalIds: z.array(z.string().uuid()),
+  journalIds: z.array(z.string().uuid()).max(200),
 });
 
 export const editorialAssignmentSchema = z.object({

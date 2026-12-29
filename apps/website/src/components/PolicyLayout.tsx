@@ -4,38 +4,10 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
-import {
-  getPublicPageHref,
-  type JournalSettingsPublic,
-  type PublicPageNavItem,
-} from '@ijfma/shared-types';
+import type { JournalSettingsPublic } from '@ijfma/shared-types';
+import type { PublicMainSitePolicy } from '@/lib/api';
+import { commonPolicyLinks } from '@/lib/policy-links';
 import { Breadcrumbs, type BreadcrumbItem } from './Breadcrumbs';
-
-// Journal-specific editorial policies stay inside /journals/[slug]/policies/[policySlug].
-const JOURNAL_ONLY_POLICY_SLUGS = new Set([
-  'about-the-journal',
-  'journal-information',
-  'editorial-board',
-  'publication-ethics',
-  'peer-review-policy',
-  'plagiarism-policy',
-  'research-integrity',
-  'research-misconduct',
-  'authorship-and-contributions',
-  'conflict-of-interest',
-  'retraction-and-corrections',
-  'complaints-and-appeals',
-  'ai-use-and-disclosure-policy',
-  'data-availability-and-reproducibility',
-  'human-and-animal-research-ethics',
-  'informed-consent',
-  'copyright-and-licensing',
-  'open-access-policy',
-  'author-guidelines',
-  'manuscript-preparation',
-  'publication-workflow',
-  'faq',
-]);
 
 export function PolicyLayout({
   title,
@@ -48,20 +20,11 @@ export function PolicyLayout({
   subtitle?: string | null;
   breadcrumbs: BreadcrumbItem[];
   settings?: JournalSettingsPublic;
-  pages: PublicPageNavItem[];
+  pages: PublicMainSitePolicy[];
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  const commonPolicies = pages
-    .filter(
-      (p) =>
-        (p.category === 'POLICY' || p.category === 'GENERAL') &&
-        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
-    )
-    .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
-    .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
 
   const groups: Array<{ heading: string; links: Array<{ label: string; href: string }> }> = [
     {
@@ -77,13 +40,7 @@ export function PolicyLayout({
     },
     {
       heading: 'Common Policies',
-      links:
-        commonPolicies.length > 0
-          ? commonPolicies
-          : [
-              { label: 'Privacy Policy', href: '/policies/privacy-policy' },
-              { label: 'Disclaimer & Terms', href: '/policies/disclaimer' },
-            ],
+      links: commonPolicyLinks(pages),
     },
     {
       heading: 'Platform',

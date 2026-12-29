@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
+import { SessionEndedNotice } from '@/components/SessionEndedNotice';
 import { OtpInput } from '@/components/OtpInput';
 
 function formatTimer(seconds: number): string {
@@ -122,6 +123,7 @@ export default function PlatformAdminPasswordlessLoginPage() {
           </p>
         </div>
 
+        <SessionEndedNotice />
         {error && (
           <div role="alert" aria-live="assertive" className="mt-5 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
             {error}

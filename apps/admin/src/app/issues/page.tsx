@@ -9,7 +9,7 @@ import { useJournal } from '@/components/JournalContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
-import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, formatDateOnly } from '@/lib/api';
 
 interface JournalOption {
   id: string;
@@ -56,6 +56,7 @@ export default function IssuesPage() {
       !user.roles.some((r) => ['CHIEF_EDITOR', 'EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r)),
   );
   const { selectedJournalId } = useJournal();
+  const reviewBase = isSuperOnly ? '/platform-admin/reviews' : '/editorial/reviews';
   const canDelete = hasPermission(PERMISSIONS.ISSUES_PUBLISH);
   const [journals, setJournals] = useState<JournalOption[]>([]);
   const [filterJournalId, setFilterJournalId] = useState('');
@@ -80,27 +81,28 @@ export default function IssuesPage() {
   const [isSpecialIssue, setIsSpecialIssue] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const qs = filterJournalId ? `?journalId=${encodeURIComponent(filterJournalId)}` : '';
       const [jRes, volRes, siRes, issRes] = await Promise.all([
-        apiRequest<{ data: JournalOption[] }>('/admin/journals'),
-        apiRequest<{ data: VolumeOption[] }>('/admin/volumes'),
-        apiRequest<{ data: SpecialIssueOption[] }>('/admin/special-issues'),
-        apiRequest<{ data: IssueItem[] }>(`/admin/issues${qs}`),
+        apiRequest<{ data: JournalOption[] }>('/admin/journals', { signal }),
+        apiRequest<{ data: VolumeOption[] }>('/admin/volumes', { signal }),
+        apiRequest<{ data: SpecialIssueOption[] }>('/admin/special-issues', { signal }),
+        apiRequest<{ data: IssueItem[] }>(`/admin/issues${qs}`, { signal }),
       ]);
       setJournals(jRes.data);
       setVolumes(volRes.data);
       setSpecialIssues(siRes.data);
       setIssues(issRes.data);
-      if (!journalId && jRes.data[0]) setJournalId(jRes.data[0].id);
+      setJournalId((current) => current || (jRes.data[0]?.id ?? ''));
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load issues');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [filterJournalId, journalId]);
+  }, [filterJournalId]);
 
   useEffect(() => {
     setFilterJournalId(selectedJournalId || '');
@@ -108,10 +110,12 @@ export default function IssuesPage() {
   }, [selectedJournalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
-  const scopedVolumes = journalId ? volumes.filter((v) => v.journalId === journalId || !v.journalId) : volumes;
+  const scopedVolumes = journalId ? volumes.filter((v) => v.journalId === journalId) : volumes;
   const scopedSpecialIssues = journalId ? specialIssues.filter((s) => s.journalId === journalId) : specialIssues;
 
   useEffect(() => {
@@ -359,7 +363,7 @@ export default function IssuesPage() {
                   <td className="px-4 py-3">
                     <StatusBadge status={item.status} />
                     {item.supervisoryReview && (
-                      <Link href={`/platform-admin/reviews/${item.supervisoryReview.id}`} className="mt-1 block text-[10px] font-bold text-gold-700 hover:underline">
+                      <Link href={`${reviewBase}/${item.supervisoryReview.id}`} className="mt-1 block text-[10px] font-bold text-gold-700 hover:underline">
                         Review: {item.supervisoryReview.status.replace(/_/g, ' ')}
                       </Link>
                     )}
@@ -369,7 +373,7 @@ export default function IssuesPage() {
                     <div className="inline-flex items-center gap-1.5">
                       {isSuperOnly ? (
                         item.supervisoryReview ? (
-                          <Link href={`/platform-admin/reviews/${item.supervisoryReview.id}`} className="rounded bg-navy-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-navy-800">
+                          <Link href={`${reviewBase}/${item.supervisoryReview.id}`} className="rounded bg-navy-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-navy-800">
                             Review
                           </Link>
                         ) : (

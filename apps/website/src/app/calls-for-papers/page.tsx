@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Calendar, ExternalLink, Megaphone } from 'lucide-react';
 import { formatDate, listCallsForPapers } from '@/lib/api';
+import { safeHref } from '@/lib/urls';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 
 export const dynamic = 'force-dynamic';
@@ -80,10 +81,10 @@ export default async function CallsForPapersPage({
                   <strong className="text-ink">Guest Editors:</strong> {call.guestEditors}
                 </p>
               )}
-              {call.submissionUrl && (
+              {safeHref(call.submissionUrl) && (
                 <div className="pt-1">
                   <a
-                    href={call.submissionUrl}
+                    href={safeHref(call.submissionUrl) ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded bg-navy-900 px-4 py-2 font-sans text-xs font-medium text-white hover:bg-navy-800"

@@ -292,8 +292,8 @@ model AdminUser {
   editorialTasksAssigned   EditorialTask[]           @relation("EditorialTaskAssignee")
   editorialTasksCreated    EditorialTask[]           @relation("EditorialTaskCreator")
 
-  @@index([email])
   @@index([accountStatus])
+  @@index([authenticationPolicy])
   @@map("admin_users")
 }
 
@@ -345,6 +345,7 @@ model UserRole {
   role Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@id([userId, roleId])
+  @@index([roleId])
   @@map("user_roles")
 }
 
@@ -557,10 +558,13 @@ model MediaFile {
   publisherLogos      Publisher[]           @relation("PublisherLogo")
   settingsLogo        JournalSettings[]     @relation("JournalLogo")
   settingsFavicon     JournalSettings[]     @relation("JournalFavicon")
+  manuscriptVersions  ManuscriptVersion[]   @relation("ManuscriptVersionMedia")
+  reviewAttachments   ReviewReport[]        @relation("ReviewReportAttachment")
 
   @@index([visibility, deletedAt])
   @@index([mimeType])
   @@index([journalId])
+  @@index([createdAt])
   @@map("media_files")
 }
 
@@ -936,6 +940,15 @@ model Article {
   @@index([publicationYear])
   @@index([subjectCategory])
   @@index([deletedAt])
+  @@index([volumeId])
+  @@index([issueId])
+  @@index([journalId, status, publicationDate])
+  // Text search ("contains"); needs the pg_trgm extension.
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([abstract(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([doi(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([subjectCategory(ops: raw("gin_trgm_ops"))], type: Gin, map: "articles_subject_category_trgm_idx")
+  @@index([keywords], type: Gin)
   @@map("articles")
 }
 
@@ -951,6 +964,7 @@ model IssueArticle {
 
   @@unique([issueId, articleId])
   @@index([issueId, displayOrder])
+  @@index([articleId])
   @@map("issue_articles")
 }
 
@@ -967,6 +981,7 @@ model Author {
   articleAuthors ArticleAuthor[]
 
   @@index([fullName])
+  @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "authors_full_name_trgm_idx")
   @@index([orcid])
   @@map("authors")
 }
@@ -985,6 +1000,7 @@ model ArticleAuthor {
 
   @@unique([articleId, authorId])
   @@index([articleId, authorOrder])
+  @@index([authorId])
   @@map("article_authors")
 }
 
@@ -1102,6 +1118,7 @@ model JournalPage {
   @@index([journalId])
   @@index([headingId])
   @@index([category, isPublished])
+  @@index([scope, isPublished])
   @@index([journalId, isPublished, displayOrder])
   @@map("journal_pages")
 }
@@ -1216,6 +1233,7 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([action, createdAt])
   @@index([resourceType, resourceId])
+  @@index([createdAt])
   @@map("audit_logs")
 }
 
@@ -1267,11 +1285,13 @@ model UserInvitation {
   revokedAt           DateTime? @map("revoked_at")
   createdAt           DateTime  @default(now()) @map("created_at")
 
-  journal   Journal?   @relation(fields: [journalId], references: [id], onDelete: Cascade)
-  invitedBy AdminUser? @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: SetNull)
+  journal    Journal?    @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  manuscript Manuscript? @relation("InvitationManuscript", fields: [manuscriptId], references: [id], onDelete: SetNull)
+  invitedBy  AdminUser?  @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: SetNull)
 
   @@index([email])
   @@index([journalId])
+  @@index([manuscriptId])
   @@index([expiresAt])
   @@map("user_invitations")
 }
@@ -1303,7 +1323,7 @@ model Manuscript {
   createdAt           DateTime         @default(now()) @map("created_at")
   updatedAt           DateTime         @updatedAt @map("updated_at")
 
-  journal         Journal                   @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  journal         Journal                   @relation(fields: [journalId], references: [id], onDelete: Restrict)
   author          AdminUser                 @relation("ManuscriptAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   assignedEditor  AdminUser?                @relation("ManuscriptEditor", fields: [assignedEditorId], references: [id], onDelete: SetNull)
   versions        ManuscriptVersion[]
@@ -1312,10 +1332,12 @@ model Manuscript {
   reviewReports   ReviewReport[]
   recommendations EditorialRecommendation[]
   decisions       EditorialDecision[]
+  invitations     UserInvitation[]          @relation("InvitationManuscript")
 
   @@index([journalId, status])
   @@index([authorId])
   @@index([assignedEditorId])
+  @@index([updatedAt])
   @@map("manuscripts")
 }
 
@@ -1330,9 +1352,11 @@ model ManuscriptVersion {
   createdAt        DateTime @default(now()) @map("created_at")
 
   manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+  mediaFile  MediaFile? @relation("ManuscriptVersionMedia", fields: [mediaFileId], references: [id], onDelete: Restrict)
   uploadedBy AdminUser  @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
 
   @@unique([manuscriptId, versionNumber])
+  @@index([mediaFileId])
   @@map("manuscript_versions")
 }
 
@@ -1358,6 +1382,7 @@ model ReviewerAssignment {
   journalId              String                   @map("journal_id") @db.Uuid
   reviewerId             String                   @map("reviewer_id") @db.Uuid
   invitedById            String?                  @map("invited_by_id") @db.Uuid
+  roundNumber            Int                      @default(1) @map("round_number")
   status                 ReviewerAssignmentStatus @default(INVITED)
   invitationTokenHash    String?                  @unique @map("invitation_token_hash")
   deadline               DateTime
@@ -1374,11 +1399,11 @@ model ReviewerAssignment {
 
   manuscript   Manuscript    @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
   journal      Journal       @relation(fields: [journalId], references: [id], onDelete: Cascade)
-  reviewer     AdminUser     @relation("AssignedReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  reviewer     AdminUser     @relation("AssignedReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
   invitedBy    AdminUser?    @relation("ReviewerInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
   reviewReport ReviewReport?
 
-  @@unique([manuscriptId, reviewerId])
+  @@unique([manuscriptId, reviewerId, roundNumber])
   @@index([reviewerId, status])
   @@index([journalId, status])
   @@map("reviewer_assignments")
@@ -1399,11 +1424,13 @@ model ReviewReport {
   createdAt                    DateTime             @default(now()) @map("created_at")
   updatedAt                    DateTime             @updatedAt @map("updated_at")
 
-  assignment ReviewerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  manuscript Manuscript         @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
-  reviewer   AdminUser          @relation(fields: [reviewerId], references: [id], onDelete: Cascade)
+  assignment      ReviewerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  manuscript      Manuscript         @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
+  reviewer        AdminUser          @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  attachmentMedia MediaFile?         @relation("ReviewReportAttachment", fields: [attachmentMediaId], references: [id], onDelete: Restrict)
 
   @@index([manuscriptId, isDraft])
+  @@index([attachmentMediaId])
   @@map("review_reports")
 }
 
@@ -1418,7 +1445,7 @@ model EditorialRecommendation {
   createdAt      DateTime             @default(now()) @map("created_at")
 
   manuscript Manuscript @relation(fields: [manuscriptId], references: [id], onDelete: Cascade)
-  author     AdminUser  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  author     AdminUser  @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   @@index([manuscriptId, createdAt])
   @@map("editorial_recommendations")
@@ -1564,7 +1591,7 @@ model ReviewRequest {
   createdAt            DateTime            @default(now()) @map("created_at")
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
-  journal            Journal                @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  journal            Journal                @relation(fields: [journalId], references: [id], onDelete: Restrict)
   submittedBy        AdminUser?             @relation("ReviewSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
   assignedSupervisor AdminUser?             @relation("ReviewSupervisor", fields: [assignedSupervisorId], references: [id], onDelete: SetNull)
   versions           ReviewRequestVersion[]

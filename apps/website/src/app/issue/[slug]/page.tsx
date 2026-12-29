@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getIssueBySlug, getJournalSettings } from '@/lib/api';
+import { getIssueBySlug, getJournalSettings, SITE_URL } from '@/lib/api';
+import { publicationBreadcrumbs, publicationIdentity } from '@/lib/publication-identity';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IssueDetailView } from '@/components/IssueDetailView';
 
@@ -12,11 +13,12 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const issue = await getIssueBySlug(slug);
+  const [settings, issue] = await Promise.all([getJournalSettings(), getIssueBySlug(slug)]);
   if (!issue) return { title: 'Issue Not Found' };
   return {
     title: `Vol. ${issue.volumeNumber}, Issue ${issue.issueNumber}: ${issue.title}`,
-    description: issue.description || `Published issue of IJFMA (${issue.publicationYear}).`,
+    description: issue.description || `Published issue of ${publicationIdentity(issue.journal, settings).name} (${issue.publicationYear}).`,
+    alternates: { canonical: `${SITE_URL}/issue/${issue.slug}` },
   };
 }
 
@@ -32,14 +34,15 @@ export default async function IssueDetailPage({
   ]);
 
   if (!issue) notFound();
+  const identity = publicationIdentity(issue.journal, settings);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
       <div className="mb-8 border-b border-border-hairline pb-6">
         <Breadcrumbs
           items={[
-            { label: 'Home', href: '/' },
-            { label: 'Archives', href: '/archives' },
+            ...publicationBreadcrumbs(identity),
+            { label: 'Archives', href: `${identity.homeHref ?? ''}/archives` },
             {
               label: `Vol. ${issue.volumeNumber}, Issue ${issue.issueNumber} (${issue.publicationYear})`,
               href: `/issue/${issue.slug}`,

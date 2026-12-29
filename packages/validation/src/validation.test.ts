@@ -7,6 +7,11 @@ import {
   createIssueSchema,
   createVolumeSchema,
   updateJournalSettingsSchema,
+  updatePublisherSchema,
+  createJournalSchema,
+  createInvitationSchema,
+  selfRegisterSchema,
+  safeInternalPathSchema,
   passwordSchema,
   optionalSafeUrlSchema,
 } from './index';
@@ -82,4 +87,54 @@ test('updateJournalSettingsSchema validates Google Form URL safely', () => {
     }).success,
     false,
   );
+});
+
+test('updatePublisherSchema blocks javascript: socialLinks and createJournalSchema blocks reserved slugs', () => {
+  assert.equal(
+    updatePublisherSchema.safeParse({
+      socialLinks: { x: 'javascript:alert(1)' },
+    }).success,
+    false,
+  );
+  assert.equal(
+    updatePublisherSchema.safeParse({
+      socialLinks: { x: 'https://x.com/xierf' },
+    }).success,
+    true,
+  );
+  assert.equal(
+    createJournalSchema.safeParse({
+      name: 'Compare Journal',
+      acronym: 'CMP',
+      standardAbbreviation: 'Comp. J.',
+      slug: 'compare',
+    }).success,
+    false,
+  );
+});
+
+test('strict delegation overrides, ORCID validation, and safeInternalPathSchema reject tampering', () => {
+  assert.equal(
+    createInvitationSchema.safeParse({
+      email: 'editor@uni.edu',
+      fullName: 'Dr. Editor',
+      roleName: 'EDITORIAL_BOARD',
+      permissionsOverride: { unknownPrivilegeFlag: true },
+    }).success,
+    false,
+  );
+  assert.equal(
+    selfRegisterSchema.safeParse({
+      role: 'AUTHOR',
+      fullName: 'Dr. Author',
+      email: 'author@uni.edu',
+      password: 'Strong!Pass2026',
+      orcid: 'https://evil.example/phish',
+      termsAccepted: true,
+    }).success,
+    false,
+  );
+  assert.equal(safeInternalPathSchema.safeParse('/editorial?tab=tasks').success, true);
+  assert.equal(safeInternalPathSchema.safeParse('//evil.example').success, false);
+  assert.equal(safeInternalPathSchema.safeParse('javascript:alert(1)').success, false);
 });

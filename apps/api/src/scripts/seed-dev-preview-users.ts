@@ -6,8 +6,11 @@ import { PrismaClient } from '@prisma/client';
  * Strictly refuses to run when NODE_ENV === 'production'.
  */
 async function main() {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Refusing to seed dev preview accounts in production.');
+  const nodeEnv = (process.env.NODE_ENV || 'development').toLowerCase();
+  if (nodeEnv !== 'development') {
+    throw new Error(
+      `Refusing to seed dev preview accounts outside NODE_ENV=development (got "${nodeEnv}").`,
+    );
   }
 
   const prisma = new PrismaClient();

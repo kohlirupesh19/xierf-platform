@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { passwordSchema } from '@ijfma/validation';
 import type { WorkspaceOption } from '@ijfma/shared-types';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
@@ -90,6 +91,21 @@ export function getDefaultHomeForRoles(roles: string[]): string {
   return '/';
 }
 
+const JOURNAL_ROLE_PRECEDENCE: Record<string, number> = {
+  SUPER_ADMIN: 100,
+  PUBLISHER_ADMIN: 95,
+  CHIEF_EDITOR: 90,
+  JOURNAL_ADMIN: 85,
+  MANAGING_EDITOR: 80,
+  EDITOR: 70,
+  EDITORIAL_BOARD: 60,
+  CONTENT_ADMIN: 50,
+  CONTENT_EDITOR: 40,
+  READ_ONLY_AUDITOR: 30,
+  REVIEWER: 20,
+  AUTHOR: 10,
+};
+
 @Injectable()
 export class PortalAuthService {
   constructor(
@@ -101,7 +117,7 @@ export class PortalAuthService {
   ) {}
 
   private getKey(): string {
-    return this.config.get<string>('ENCRYPTION_KEY') || 'dev-only-insecure-key-do-not-use-in-production-ijfma';
+    return this.auth.getOtpHmacKey();
   }
 
   /**
@@ -228,8 +244,17 @@ export class PortalAuthService {
         : [];
     const existingUser = await this.prisma.adminUser.findUnique({
       where: { email: inv.email },
-      select: { id: true, authenticationPolicy: true },
+      select: { id: true, authenticationPolicy: true, emailVerified: true, isActive: true, accountStatus: true },
     });
+    if (
+      existingUser &&
+      (!existingUser.isActive ||
+        existingUser.accountStatus === 'SUSPENDED' ||
+        existingUser.accountStatus === 'DEACTIVATED')
+    ) {
+      throw new ForbiddenException('This account is suspended or deactivated and cannot accept invitations.');
+    }
+    const verifiedExisting = Boolean(existingUser && existingUser.emailVerified);
     return {
       email: inv.email,
       fullName: inv.fullName,
@@ -239,7 +264,7 @@ export class PortalAuthService {
       journals,
       message: inv.message,
       expiresAt: inv.expiresAt.toISOString(),
-      existingAccount: Boolean(existingUser),
+      existingAccount: verifiedExisting,
     };
   }
 
@@ -266,12 +291,28 @@ export class PortalAuthService {
     if (!role) throw new BadRequestException('Invited role no longer exists.');
 
     const existingUser = await this.prisma.adminUser.findUnique({ where: { email: inv.email } });
-    if (!existingUser && (!input.password || input.password.length < 10)) {
-      throw new BadRequestException('A strong password (at least 10 characters) is required to activate your account.');
+    if (
+      existingUser &&
+      (!existingUser.isActive ||
+        existingUser.accountStatus === 'SUSPENDED' ||
+        existingUser.accountStatus === 'DEACTIVATED')
+    ) {
+      throw new ForbiddenException('This account is suspended or deactivated and cannot accept invitations.');
     }
-    const passwordHash = !existingUser && input.password
-      ? await this.auth.hashPassword(input.password)
-      : null;
+
+    // Prevent pre-account squatting: any unverified existing account MUST establish a fresh password
+    const requiresFreshPassword = !existingUser || !existingUser.emailVerified;
+    if (requiresFreshPassword) {
+      const pwParsed = passwordSchema.safeParse(input.password || '');
+      if (!pwParsed.success) {
+        throw new BadRequestException(
+          pwParsed.error.issues[0]?.message ||
+            'A strong password (at least 12 characters with mixed case, number, and symbol) is required.',
+        );
+      }
+    }
+    const passwordHash =
+      requiresFreshPassword && input.password ? await this.auth.hashPassword(input.password) : null;
 
     const targetJournalIds = Array.from(
       new Set([
@@ -286,6 +327,7 @@ export class PortalAuthService {
             select: { id: true, name: true, acronym: true },
           })
         : [];
+    const verifiedJournalIds = targetJournals.map((j) => j.id);
 
     const user = await this.prisma.$transaction(async (tx) => {
       const consumed = await tx.userInvitation.updateMany({
@@ -296,36 +338,67 @@ export class PortalAuthService {
         throw new BadRequestException('Invitation was already accepted.');
       }
 
-      const targetUser = existingUser
-        ? await tx.adminUser.update({
-            where: { id: existingUser.id },
-            data: {
-              emailVerified: true,
-              emailVerifiedAt: existingUser.emailVerifiedAt ?? new Date(),
-              accountStatus: 'ACTIVE',
-              isActive: true,
-              ...(inv.roleName === 'REVIEWER' ? { isReviewerEligible: true } : {}),
-            },
-          })
-        : await tx.adminUser.create({
-            data: {
-              email: inv.email,
-              username: input.username?.trim().toLowerCase() || null,
-              fullName: inv.fullName,
-              passwordHash: passwordHash!,
-              isActive: true,
-              emailVerified: true,
-              emailVerifiedAt: new Date(),
-              accountStatus: 'ACTIVE',
-              approvalStatus: 'APPROVED',
-              institution: input.institution?.trim() || null,
-              country: input.country?.trim() || null,
-              orcid: input.orcid?.trim() || null,
-              isReviewerEligible: inv.roleName === 'REVIEWER',
-              reviewerAvailable: inv.roleName === 'REVIEWER',
-              termsAcceptedAt: new Date(),
-            },
+      let targetUser;
+      if (existingUser) {
+        if (!existingUser.emailVerified) {
+          // Reclaim unverified/squatted account cleanly
+          await tx.session.updateMany({
+            where: { userId: existingUser.id, revokedAt: null },
+            data: { revokedAt: new Date() },
           });
+          await tx.authenticationChallenge.updateMany({
+            where: { userId: existingUser.id, consumedAt: null },
+            data: { consumedAt: new Date() },
+          });
+          await tx.passwordResetToken.updateMany({
+            where: { userId: existingUser.id, usedAt: null },
+            data: { usedAt: new Date() },
+          });
+          await tx.emailVerificationToken.updateMany({
+            where: { userId: existingUser.id, verifiedAt: null },
+            data: { verifiedAt: new Date(0) },
+          });
+        }
+        targetUser = await tx.adminUser.update({
+          where: { id: existingUser.id },
+          data: {
+            ...(requiresFreshPassword && passwordHash
+              ? {
+                  passwordHash,
+                  fullName: inv.fullName,
+                  passwordChangedAt: new Date(),
+                  failedLoginAttempts: 0,
+                  lockedUntil: null,
+                }
+              : {}),
+            emailVerified: true,
+            emailVerifiedAt: existingUser.emailVerified ? existingUser.emailVerifiedAt ?? new Date() : new Date(),
+            accountStatus: 'ACTIVE',
+            isActive: true,
+            ...(inv.roleName === 'REVIEWER' ? { isReviewerEligible: true } : {}),
+          },
+        });
+      } else {
+        targetUser = await tx.adminUser.create({
+          data: {
+            email: inv.email,
+            username: input.username?.trim().toLowerCase() || null,
+            fullName: inv.fullName,
+            passwordHash: passwordHash!,
+            isActive: true,
+            emailVerified: true,
+            emailVerifiedAt: new Date(),
+            accountStatus: 'ACTIVE',
+            approvalStatus: 'APPROVED',
+            institution: input.institution?.trim() || null,
+            country: input.country?.trim() || null,
+            orcid: input.orcid?.trim() || null,
+            isReviewerEligible: inv.roleName === 'REVIEWER',
+            reviewerAvailable: inv.roleName === 'REVIEWER',
+            termsAcceptedAt: new Date(),
+          },
+        });
+      }
 
       await tx.userRole.upsert({
         where: { userId_roleId: { userId: targetUser.id, roleId: role.id } },
@@ -333,7 +406,20 @@ export class PortalAuthService {
         update: {},
       });
 
-      for (const jId of targetJournalIds) {
+      const invitedRank = JOURNAL_ROLE_PRECEDENCE[inv.roleName] ?? 0;
+
+      for (const jId of verifiedJournalIds) {
+        const existingAssignment = await tx.userJournalAssignment.findUnique({
+          where: { userId_journalId: { userId: targetUser.id, journalId: jId } },
+          include: { role: { select: { id: true, name: true } } },
+        });
+        const currentActiveRank =
+          existingAssignment && existingAssignment.isActive && existingAssignment.status === 'ACTIVE' && existingAssignment.role
+            ? JOURNAL_ROLE_PRECEDENCE[existingAssignment.role.name] ?? 0
+            : -1;
+        // Never demote an active higher-privilege journal role (e.g., CHIEF_EDITOR -> REVIEWER)
+        const shouldKeepHigherRole = currentActiveRank > invitedRank;
+
         await tx.userJournalAssignment.upsert({
           where: { userId_journalId: { userId: targetUser.id, journalId: jId } },
           create: {
@@ -350,45 +436,62 @@ export class PortalAuthService {
             assignedById: inv.invitedById,
             notes: inv.notes ?? null,
           },
-          update: {
-            roleId: role.id,
-            ...(inv.designation ? { designation: inv.designation } : {}),
-            ...(inv.expertise?.length ? { expertise: inv.expertise } : {}),
-            permissionsOverride: inv.permissionsOverride ?? undefined,
-            ...(inv.appointmentStart ? { appointmentStart: inv.appointmentStart } : {}),
-            ...(inv.appointmentEnd !== undefined ? { appointmentEnd: inv.appointmentEnd } : {}),
-            isActive: true,
-            status: 'ACTIVE',
-            replacedAt: null,
-            replacedById: null,
-            revokedReason: null,
-            ...(inv.notes ? { notes: inv.notes } : {}),
-          },
+          update: shouldKeepHigherRole
+            ? {
+                ...(inv.expertise?.length ? { expertise: inv.expertise } : {}),
+              }
+            : {
+                roleId: role.id,
+                ...(inv.designation ? { designation: inv.designation } : {}),
+                ...(inv.expertise?.length ? { expertise: inv.expertise } : {}),
+                permissionsOverride: inv.permissionsOverride ?? undefined,
+                ...(inv.appointmentStart ? { appointmentStart: inv.appointmentStart } : {}),
+                ...(inv.appointmentEnd !== undefined ? { appointmentEnd: inv.appointmentEnd } : {}),
+                isActive: true,
+                status: 'ACTIVE',
+                ...(existingAssignment?.status !== 'ACTIVE'
+                  ? { replacedAt: null, replacedById: null, revokedReason: null }
+                  : {}),
+                ...(inv.notes ? { notes: inv.notes } : {}),
+              },
         });
       }
 
-      // If this invitation was sent specifically for a manuscript review, bind ReviewerAssignment automatically!
+      // Bind ReviewerAssignment safely only if the target manuscript still exists and is active
       if (inv.roleName === 'REVIEWER' && inv.manuscriptId && inv.journalId) {
-        const deadline = new Date(Date.now() + (inv.deadlineDays ?? 14) * 24 * 60 * 60 * 1000);
-        await tx.reviewerAssignment.upsert({
-          where: { manuscriptId_reviewerId: { manuscriptId: inv.manuscriptId, reviewerId: targetUser.id } },
-          create: {
-            manuscriptId: inv.manuscriptId,
-            journalId: inv.journalId,
-            reviewerId: targetUser.id,
-            invitedById: inv.invitedById,
-            status: 'INVITED',
-            deadline,
-          },
-          update: {},
+        const ms = await tx.manuscript.findUnique({
+          where: { id: inv.manuscriptId },
+          select: { id: true, journalId: true, currentVersion: true, authorId: true },
         });
+        if (ms && ms.journalId === inv.journalId && ms.authorId !== targetUser.id) {
+          const deadline = new Date(Date.now() + (inv.deadlineDays ?? 14) * 24 * 60 * 60 * 1000);
+          await tx.reviewerAssignment.upsert({
+            where: {
+              manuscriptId_reviewerId_roundNumber: {
+                manuscriptId: ms.id,
+                reviewerId: targetUser.id,
+                roundNumber: ms.currentVersion,
+              },
+            },
+            create: {
+              manuscriptId: ms.id,
+              journalId: ms.journalId,
+              reviewerId: targetUser.id,
+              invitedById: inv.invitedById,
+              roundNumber: ms.currentVersion,
+              status: 'INVITED',
+              deadline,
+            },
+            update: {},
+          });
+        }
       }
 
       const journalNames = targetJournals.map((j) => j.acronym).join(', ');
       await tx.inAppNotification.create({
         data: {
           userId: targetUser.id,
-          journalId: targetJournalIds[0] ?? inv.journalId,
+          journalId: verifiedJournalIds[0] ?? null,
           title: `Role Activated: ${role.displayName}`,
           message: journalNames
             ? `Your ${role.displayName} role for ${journalNames} is now active.`
@@ -409,7 +512,7 @@ export class PortalAuthService {
       outcome: 'SUCCESS',
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
-      metadata: { roleName: inv.roleName, journalId: inv.journalId, journalIds: targetJournalIds },
+      metadata: { roleName: inv.roleName, journalId: inv.journalId, journalIds: verifiedJournalIds },
     });
 
     return {
@@ -418,9 +521,10 @@ export class PortalAuthService {
       roleName: inv.roleName,
       journals: targetJournals,
       redirectHint: getDefaultHomeForRoles([inv.roleName]),
-      message: existingUser
-        ? `Your ${role.displayName} assignment has been activated on your existing account. You can sign in using your existing credentials.`
-        : 'Account activated successfully. You can now sign in with your credentials and verify via OTP.',
+      message:
+        existingUser && existingUser.emailVerified
+          ? `Your ${role.displayName} assignment has been activated on your existing account. You can sign in using your existing credentials.`
+          : 'Account activated successfully. You can now sign in with your credentials and verify via OTP.',
     };
   }
 
@@ -428,79 +532,115 @@ export class PortalAuthService {
 
   async requestUsernameRecovery(email: string, meta: RequestMeta) {
     const normalized = email.trim().toLowerCase();
+    const settings = await this.auth.getSecuritySettings();
     const user = await this.prisma.adminUser.findUnique({ where: { email: normalized } });
 
-    if (user && user.isActive && user.accountStatus !== 'SUSPENDED') {
-      const otpCode = generateNumericOtp(6);
-      const tokenId = generateOpaqueToken(20);
-      await this.prisma.emailVerificationToken.updateMany({
-        where: { userId: user.id, purpose: 'USERNAME_RECOVERY', verifiedAt: null },
-        data: { verifiedAt: new Date(0) },
+    if (
+      user &&
+      user.isActive &&
+      user.accountStatus !== 'SUSPENDED' &&
+      user.accountStatus !== 'DEACTIVATED'
+    ) {
+      const recent = await this.prisma.emailVerificationToken.findFirst({
+        where: { userId: user.id, purpose: 'USERNAME_RECOVERY' },
+        orderBy: { createdAt: 'desc' },
       });
-      const rec = await this.prisma.emailVerificationToken.create({
-        data: {
+      const withinCooldown =
+        recent?.lastSentAt &&
+        Date.now() - recent.lastSentAt.getTime() < settings.otpResendCooldownSeconds * 1000;
+      const sentLastHour = await this.prisma.emailVerificationToken.count({
+        where: {
           userId: user.id,
-          tokenHash: sha256Hex(tokenId),
-          otpHash: 'pending',
           purpose: 'USERNAME_RECOVERY',
-          emailSnapshot: user.email,
-          expiresAt: new Date(Date.now() + 10 * 60_000),
-          lastSentAt: new Date(),
+          createdAt: { gte: new Date(Date.now() - 60 * 60_000) },
         },
       });
-      await this.prisma.emailVerificationToken.update({
-        where: { id: rec.id },
-        data: { otpHash: hashOtp(otpCode, rec.id, this.getKey()) },
-      });
-      if (this.mailer.isConfigured()) {
-        await this.mailer.sendUsernameRecovery(user.email, {
-          userName: user.fullName,
-          otpCode,
-          expiryMinutes: 10,
+
+      if (!withinCooldown && sentLastHour < 5) {
+        const otpCode = generateNumericOtp(this.auth.getOtpLength());
+        const tokenId = generateOpaqueToken(20);
+        await this.prisma.emailVerificationToken.updateMany({
+          where: { userId: user.id, purpose: 'USERNAME_RECOVERY', verifiedAt: null },
+          data: { verifiedAt: new Date(0) },
+        });
+        const rec = await this.prisma.emailVerificationToken.create({
+          data: {
+            userId: user.id,
+            tokenHash: sha256Hex(tokenId),
+            otpHash: 'pending',
+            purpose: 'USERNAME_RECOVERY',
+            emailSnapshot: user.email,
+            maxAttempts: settings.otpMaxAttempts,
+            expiresAt: new Date(Date.now() + 10 * 60_000),
+            lastSentAt: new Date(),
+          },
+        });
+        await this.prisma.emailVerificationToken.update({
+          where: { id: rec.id },
+          data: { otpHash: hashOtp(otpCode, rec.id, this.getKey()) },
+        });
+        if (this.mailer.isConfigured()) {
+          await this.mailer.sendUsernameRecovery(user.email, {
+            userName: user.fullName,
+            otpCode,
+            expiryMinutes: 10,
+          });
+        }
+        await this.audit.log({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'auth.username_recovery_requested',
+          resourceType: 'admin_user',
+          resourceId: user.id,
+          outcome: 'SUCCESS',
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
         });
       }
-      await this.audit.log({
-        actorId: user.id,
-        actorEmail: user.email,
-        action: 'auth.username_recovery_requested',
-        resourceType: 'admin_user',
-        resourceId: user.id,
-        outcome: 'SUCCESS',
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-      });
     }
 
     return {
-      message: 'If an active account exists for that email address, a 6-digit verification code has been sent.',
+      message:
+        'If an active account exists for that email address, a 6-digit verification code has been sent.',
     };
   }
 
   async verifyUsernameRecovery(email: string, code: string, meta: RequestMeta) {
     const normalized = email.trim().toLowerCase();
     const user = await this.prisma.adminUser.findUnique({ where: { email: normalized } });
-    if (!user) throw new BadRequestException('Invalid verification code or email address.');
+    if (!user) throw new BadRequestException('Invalid or expired verification code.');
 
     const rec = await this.prisma.emailVerificationToken.findFirst({
       where: { userId: user.id, purpose: 'USERNAME_RECOVERY', verifiedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     if (!rec || rec.expiresAt <= new Date()) {
-      throw new BadRequestException('Verification code expired or not found.');
-    }
-    if (rec.attempts >= rec.maxAttempts) {
-      throw new HttpException('Maximum attempts reached. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
-    }
-    if (!verifyOtpHash(code, rec.id, rec.otpHash, this.getKey())) {
-      await this.prisma.emailVerificationToken.update({
-        where: { id: rec.id },
-        data: { attempts: rec.attempts + 1 },
-      });
-      throw new BadRequestException('Invalid verification code.');
+      throw new BadRequestException('Invalid or expired verification code.');
     }
 
-    await this.prisma.emailVerificationToken.update({
-      where: { id: rec.id },
+    const claimed = await this.prisma.emailVerificationToken.updateMany({
+      where: {
+        id: rec.id,
+        purpose: 'USERNAME_RECOVERY',
+        verifiedAt: null,
+        expiresAt: { gt: new Date() },
+        attempts: { lt: rec.maxAttempts },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count !== 1) {
+      throw new HttpException('Maximum attempts reached. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    if (
+      !verifyOtpHash(code, rec.id, rec.otpHash, this.getKey()) &&
+      !verifyOtpHash(code, rec.id, rec.otpHash, this.auth.getMasterKey())
+    ) {
+      throw new BadRequestException('Invalid or expired verification code.');
+    }
+
+    await this.prisma.emailVerificationToken.updateMany({
+      where: { id: rec.id, verifiedAt: null },
       data: { verifiedAt: new Date() },
     });
 

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { JournalPageRecord } from '@/components/JournalPagesManager';
-import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, WEBSITE_URL } from '@/lib/api';
 
 export interface NavItemRecord {
   id: string;
@@ -97,19 +97,20 @@ export function JournalNavigationBuilder({
     openInNewTab: false,
   });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const res = await apiRequest<{
         data: NavItemRecord[];
         footerConfig: { copyrightText?: string | null; customLinks?: FooterCustomLink[] } | null;
-      }>(`/admin/journals/${journalId}/navigation`);
+      }>(`/admin/journals/${journalId}/navigation`, { signal });
       setItems(res.data || []);
       setFooterConfig({
         copyrightText: res.footerConfig?.copyrightText || '',
         customLinks: res.footerConfig?.customLinks || [],
       });
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load navigation');
     } finally {
       setLoading(false);
@@ -117,7 +118,9 @@ export function JournalNavigationBuilder({
   }, [journalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const builtInFeatures = useMemo(() => {

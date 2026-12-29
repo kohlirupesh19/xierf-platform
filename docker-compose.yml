@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ijfma_dev_password_change_me}
       POSTGRES_DB: ${POSTGRES_DB:-ijfma_db}
     ports:
-      - "5432:5432"
+      # Loopback only: Docker port rules bypass most host firewalls.
+      - "127.0.0.1:5432:5432"
     volumes:
       - ijfma_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -27,8 +28,8 @@ services:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-ijfma_minio_admin}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-ijfma_minio_secret_change_me}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - ijfma_miniodata:/data
 

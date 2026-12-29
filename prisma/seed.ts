@@ -3,6 +3,17 @@ import { POLICY_PAGE_TEMPLATES } from './policy-templates';
 
 const prisma = new PrismaClient();
 
+const MAIN_WEBSITE_POLICY_SLUGS = new Set([
+  'privacy-policy',
+  'disclaimer',
+  'terms-and-conditions',
+  'website-terms',
+  'accessibility',
+  'accessibility-policy',
+  'institutional-transparency',
+  'website-usage-policy',
+]);
+
 const SYSTEM_PERMISSIONS: Array<{ code: string; description: string; module: string }> = [
   { code: 'admins.manage', description: 'Create, update, deactivate administrator accounts', module: 'admins' },
   { code: 'roles.manage', description: 'Assign and modify administrator roles', module: 'admins' },
@@ -23,6 +34,16 @@ const SYSTEM_PERMISSIONS: Array<{ code: string; description: string; module: str
   { code: 'announcements.manage', description: 'Manage publisher and journal announcements', module: 'announcements' },
   { code: 'media.manage', description: 'Upload, inspect, delete media files', module: 'media' },
   { code: 'audit.read', description: 'View and search security audit logs', module: 'audit' },
+  { code: 'manuscripts.view_journal', description: 'View journal manuscripts according to editorial delegations', module: 'editorial_workflow' },
+  { code: 'manuscripts.screen', description: 'Perform initial manuscript screening and validation', module: 'editorial_workflow' },
+  { code: 'manuscripts.assign_editor', description: 'Assign handling editors to manuscripts', module: 'editorial_workflow' },
+  { code: 'reviews.invite', description: 'Invite and manage peer reviewers for manuscripts', module: 'editorial_workflow' },
+  { code: 'reviews.view_all', description: 'View submitted peer review reports on authorized manuscripts', module: 'editorial_workflow' },
+  { code: 'reviews.submit', description: 'Submit assigned peer review evaluations', module: 'editorial_workflow' },
+  { code: 'decisions.recommend', description: 'Submit confidential editorial recommendations', module: 'editorial_workflow' },
+  { code: 'decisions.issue', description: 'Issue authoritative editorial decisions to authors', module: 'editorial_workflow' },
+  { code: 'invitations.manage', description: 'Send and manage journal role invitations', module: 'editorial_workflow' },
+  { code: 'author.submit', description: 'Submit and revise authored manuscripts', module: 'editorial_workflow' },
 ];
 
 const SYSTEM_ROLES: Array<{
@@ -59,6 +80,11 @@ const SYSTEM_ROLES: Array<{
       'announcements.manage',
       'media.manage',
       'audit.read',
+      'manuscripts.view_journal',
+      'manuscripts.screen',
+      'reviews.invite',
+      'reviews.view_all',
+      'decisions.recommend',
     ],
   },
   {
@@ -68,7 +94,6 @@ const SYSTEM_ROLES: Array<{
     permissions: [
       'settings.read',
       'settings.update',
-      'journals.manage',
       'volumes.manage',
       'issues.manage',
       'issues.publish',
@@ -80,12 +105,38 @@ const SYSTEM_ROLES: Array<{
       'pages.manage',
       'announcements.manage',
       'media.manage',
+      'manuscripts.view_journal',
+      'manuscripts.screen',
+      'reviews.invite',
+      'reviews.view_all',
+      'decisions.recommend',
+    ],
+  },
+  {
+    name: 'CHIEF_EDITOR',
+    displayName: 'Chief Editor',
+    description: 'Leads editorial governance, peer review, board delegations, decisions, and journal content for assigned journals.',
+    permissions: [
+      'settings.read',
+      'manuscripts.view_journal',
+      'manuscripts.screen',
+      'manuscripts.assign_editor',
+      'reviews.invite',
+      'reviews.view_all',
+      'decisions.recommend',
+      'decisions.issue',
+      'invitations.manage',
+      'editorial.manage',
+      'volumes.manage',
+      'issues.manage',
+      'articles.manage',
+      'media.manage',
     ],
   },
   {
     name: 'MANAGING_EDITOR',
     displayName: 'Managing Editor',
-    description: 'Manages volumes, issues, articles, editorial board, announcements, and publishing workflows.',
+    description: 'Manages volumes, issues, articles, editorial board, announcements, and publishing workflows for assigned journals.',
     permissions: [
       'settings.read',
       'volumes.manage',
@@ -98,18 +149,39 @@ const SYSTEM_ROLES: Array<{
       'calls.manage',
       'announcements.manage',
       'media.manage',
+      'manuscripts.view_journal',
+      'manuscripts.screen',
+      'reviews.invite',
+      'reviews.view_all',
+      'decisions.recommend',
     ],
   },
   {
     name: 'EDITOR',
     displayName: 'Editor',
-    description: 'Prepares volumes, issue drafts, article metadata, and media uploads for assigned journals.',
+    description: 'Prepares volumes, issue drafts, article metadata, peer review coordination, and media uploads for assigned journals.',
     permissions: [
       'settings.read',
       'volumes.manage',
       'issues.manage',
       'articles.manage',
       'media.manage',
+      'manuscripts.view_journal',
+      'manuscripts.screen',
+      'reviews.invite',
+      'reviews.view_all',
+      'decisions.recommend',
+    ],
+  },
+  {
+    name: 'EDITORIAL_BOARD',
+    displayName: 'Editorial Board Member',
+    description: 'Participates in manuscript evaluation, delegated editorial tasks, and editorial recommendations for assigned journals.',
+    permissions: [
+      'settings.read',
+      'manuscripts.view_journal',
+      'decisions.recommend',
+      'reviews.view_all',
     ],
   },
   {
@@ -146,10 +218,20 @@ const SYSTEM_ROLES: Array<{
       'audit.read',
     ],
   },
+  {
+    name: 'REVIEWER',
+    displayName: 'Peer Reviewer',
+    description: 'Evaluates assigned manuscripts and submits confidential peer-review reports.',
+    permissions: ['reviews.submit'],
+  },
+  {
+    name: 'AUTHOR',
+    displayName: 'Submitting Author',
+    description: 'Submits original manuscripts, responds to peer-review revisions, and tracks editorial status.',
+    permissions: ['author.submit'],
+  },
 ];
 
-// Initial 12 journals — exact supplied titles, acronyms, and ISO 4 abbreviations verbatim.
-// Registered as DRAFT (isPublic = false) with ZERO fabricated ISSNs, DOIs, editors, articles, or indexing claims.
 const INITIAL_JOURNALS: Array<{
   name: string;
   acronym: string;
@@ -244,8 +326,7 @@ const INITIAL_JOURNALS: Array<{
 ];
 
 async function main() {
-  console.log('Seeding multi-journal publisher platform roles, permissions, default publisher, policy templates, and 12 draft journals...');
-  console.log('NOTE: No fake articles, issues, editorial members, ISSNs, DOIs, or indexing claims are seeded.');
+  console.log('Seeding multi-journal publisher platform roles (12), permissions (29), default publisher, policy templates, and 12 draft journals...');
 
   for (const perm of SYSTEM_PERMISSIONS) {
     await prisma.permission.upsert({
@@ -267,8 +348,21 @@ async function main() {
       },
     });
 
-    for (const permCode of roleDef.permissions) {
-      const perm = await prisma.permission.findUniqueOrThrow({ where: { code: permCode } });
+    const desiredPermRows = await prisma.permission.findMany({
+      where: { code: { in: roleDef.permissions } },
+      select: { id: true, code: true },
+    });
+    const desiredIds = desiredPermRows.map((p) => p.id);
+
+    // Reconcile system role permissions so stale over-privileged grants (e.g. JOURNAL_ADMIN -> journals.manage) are pruned
+    await prisma.rolePermission.deleteMany({
+      where: {
+        roleId: role.id,
+        ...(desiredIds.length > 0 ? { permissionId: { notIn: desiredIds } } : {}),
+      },
+    });
+
+    for (const perm of desiredPermRows) {
       await prisma.rolePermission.upsert({
         where: { roleId_permissionId: { roleId: role.id, permissionId: perm.id } },
         update: {},
@@ -325,8 +419,6 @@ async function main() {
     },
   });
 
-  // Register the 12 initial journals in DRAFT status (unpublished until authorized administrator completes & publishes them)
-  let ijfmaJournalId: string | null = null;
   for (const j of INITIAL_JOURNALS) {
     const existing = await prisma.journal.findFirst({
       where: {
@@ -334,62 +426,59 @@ async function main() {
       },
       select: { id: true },
     });
-    const record = existing
-      ? await prisma.journal.update({
-          where: { id: existing.id },
-          data: {
-            // Preserve admin edits; only ensure core reference fields remain intact if untouched
-          },
-          select: { id: true, slug: true },
-        })
-      : await prisma.journal.create({
-          data: {
-            publisherId: 'default',
-            name: j.name,
-            acronym: j.acronym,
-            standardAbbreviation: j.standardAbbreviation,
-            slug: j.slug,
-            status: 'DRAFT',
-            isPublic: false,
-            displayOrder: j.displayOrder,
-            apcFinalized: false,
-            submissionsEnabled: true,
-            specialIssuesEnabled: true,
-          },
-          select: { id: true, slug: true },
-        });
-    if (record.slug === 'ijfma') {
-      ijfmaJournalId = record.id;
+    if (!existing) {
+      await prisma.journal.create({
+        data: {
+          publisherId: 'default',
+          name: j.name,
+          acronym: j.acronym,
+          standardAbbreviation: j.standardAbbreviation,
+          slug: j.slug,
+          status: 'DRAFT',
+          isPublic: false,
+          displayOrder: j.displayOrder,
+          apcFinalized: false,
+          submissionsEnabled: true,
+          specialIssuesEnabled: true,
+        },
+      });
     }
   }
 
-  // Safely associate any legacy unscoped volumes, issues, or articles with IJFMA
-  if (ijfmaJournalId) {
-    await prisma.volume.updateMany({ where: { journalId: null }, data: { journalId: ijfmaJournalId } });
-    await prisma.issue.updateMany({ where: { journalId: null }, data: { journalId: ijfmaJournalId } });
-    await prisma.article.updateMany({ where: { journalId: null }, data: { journalId: ijfmaJournalId } });
-  }
-
-  // Seed publisher-wide policy page templates (journalId = null)
+  // Seed publisher-wide policy page templates with explicit MAIN_WEBSITE vs JOURNAL_TEMPLATE scope
   for (const tpl of POLICY_PAGE_TEMPLATES) {
-    await prisma.journalPage.upsert({
+    const targetScope = MAIN_WEBSITE_POLICY_SLUGS.has(tpl.slug)
+      ? 'MAIN_WEBSITE'
+      : 'JOURNAL_TEMPLATE';
+    const existing = await prisma.journalPage.findUnique({
       where: { slug: tpl.slug },
-      update: {},
-      create: {
-        slug: tpl.slug,
-        title: tpl.title,
-        category: tpl.category,
-        summary: tpl.summary,
-        contentHtml: tpl.contentHtml.trim(),
-        seoTitle: tpl.title,
-        seoDescription: tpl.summary,
-        displayOrder: tpl.displayOrder,
-        isPublished: true,
-      },
+      select: { id: true, journalId: true, scope: true },
     });
+    if (!existing) {
+      await prisma.journalPage.create({
+        data: {
+          slug: tpl.slug,
+          title: tpl.title,
+          category: tpl.category,
+          summary: tpl.summary,
+          contentHtml: tpl.contentHtml.trim(),
+          seoTitle: tpl.title,
+          seoDescription: tpl.summary,
+          displayOrder: tpl.displayOrder,
+          isPublished: true,
+          scope: targetScope,
+        },
+      });
+    } else if (existing.journalId === null && existing.scope === 'JOURNAL') {
+      // Repair any prior clean-deploy rows that defaulted to scope='JOURNAL'
+      await prisma.journalPage.update({
+        where: { id: existing.id },
+        data: { scope: targetScope },
+      });
+    }
   }
 
-  console.log(`Seed completed successfully. ${INITIAL_JOURNALS.length} journals registered in DRAFT status.`);
+  console.log(`Seed completed successfully. ${INITIAL_JOURNALS.length} journals registered.`);
 }
 
 main()

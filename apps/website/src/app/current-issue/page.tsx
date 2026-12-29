@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Current Issue',
-  description: 'Latest published issue and complete table of contents for IJFMA.',
+  description: 'Latest published issue and complete table of contents from XIERF journals.',
 };
 
 export default async function CurrentIssuePage() {

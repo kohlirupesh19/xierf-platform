@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { formatDate, getJournalSettings, listPublishedIssues } from '@/lib/api';
+import { publicationIdentity } from '@/lib/publication-identity';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IssueCover } from '@/components/IssueCover';
 
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Special Issues',
-  description: 'Published thematic special issues in IJFMA.',
+  description: 'Published thematic special issues from XIERF journals.',
 };
 
 export default async function SpecialIssuesPage() {
@@ -55,9 +56,9 @@ export default async function SpecialIssuesPage() {
                     volumeNumber={issue.volumeNumber}
                     issueNumber={issue.issueNumber}
                     publicationYear={issue.publicationYear}
-                    journalName={settings.journalName}
-                    journalAbbreviation={settings.journalAbbreviation}
-                    issnOnline={settings.issnOnline}
+                    journalName={publicationIdentity(issue.journal, settings).name}
+                    journalAbbreviation={publicationIdentity(issue.journal, settings).abbreviation}
+                    issnOnline={publicationIdentity(issue.journal, settings).issnOnline}
                     isSpecialIssue
                     className="max-w-full aspect-[4/3]"
                   />

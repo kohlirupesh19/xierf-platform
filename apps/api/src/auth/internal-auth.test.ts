@@ -12,7 +12,14 @@ import {
   verifyOtpHash,
   verifyTotpCodeWithStep,
 } from '../common/security';
-import { evaluateMfaRequired } from './guards';
+import {
+  assertJournalAccess,
+  assertJournalSetupAccess,
+  evaluateMfaRequired,
+  hasJournalRole,
+  isDevAuthDisabled,
+} from './guards';
+import { getClientIp, type RequestAdminContext } from '../common/decorators';
 import {
   renderAccountRecoveryEmail,
   renderEmailVerificationEmail,
@@ -138,4 +145,67 @@ test('all 9 security email templates render escaped HTML and plaintext', () => {
     assert.ok(t.html.includes('XIERF Test Dashboard'));
     assert.equal(t.html.includes('<script>'), false, 'HTML must escape user input');
   }
+});
+
+test('isDevAuthDisabled fails closed in production, staging, preview, and test environments', () => {
+  const mkCfg = (env: string, flag: string) =>
+    ({
+      get: (k: string) => (k === 'NODE_ENV' ? env : k === 'DEV_DISABLE_AUTH' ? flag : undefined),
+    }) as any;
+
+  assert.equal(isDevAuthDisabled(mkCfg('production', 'true')), false);
+  assert.equal(isDevAuthDisabled(mkCfg('staging', 'true')), false);
+  assert.equal(isDevAuthDisabled(mkCfg('preview', 'true')), false);
+  assert.equal(isDevAuthDisabled(mkCfg('test', 'true')), false);
+  assert.equal(isDevAuthDisabled(mkCfg('development', 'false')), false);
+  assert.equal(isDevAuthDisabled(mkCfg('development', 'true')), true);
+});
+
+test('getClientIp ignores spoofed leftmost X-Forwarded-For and relies on Express req.ip', () => {
+  const fakeReq = {
+    headers: { 'x-forwarded-for': '1.2.3.4, 198.51.100.7' },
+    ip: '198.51.100.7',
+    socket: { remoteAddress: '10.0.0.2' },
+  } as any;
+  assert.equal(getClientIp(fakeReq), '198.51.100.7');
+});
+
+test('per-journal role and task scoping blocks cross-journal escalation (CHIEF_EDITOR on A, REVIEWER on B)', () => {
+  const actor: RequestAdminContext = {
+    id: 'u-1',
+    email: 'chiefA@xierf.org',
+    fullName: 'Chief A',
+    isActive: true,
+    emailVerified: true,
+    accountStatus: 'ACTIVE',
+    preferredMfaMethod: 'EMAIL_OTP',
+    mustChangePassword: false,
+    requireMfaReenroll: false,
+    twoFactorEnabled: false,
+    mfaRequired: true,
+    roles: ['CHIEF_EDITOR', 'REVIEWER'],
+    permissions: ['volumes.manage', 'issues.manage', 'articles.manage'],
+    assignedJournalIds: ['journal-a', 'journal-b'],
+    journalRoles: {
+      'journal-a': ['CHIEF_EDITOR'],
+      'journal-b': ['REVIEWER'],
+    },
+    taskScopes: {
+      'journal-a': ['CONTENT_PAGE'],
+    },
+    sessionId: 's-1',
+    csrfToken: 'csrf-1234567890abcdef',
+    lastLoginAt: null,
+  };
+
+  assert.equal(hasJournalRole(actor, 'journal-a', ['CHIEF_EDITOR']), true);
+  assert.equal(hasJournalRole(actor, 'journal-b', ['CHIEF_EDITOR']), false);
+  assert.doesNotThrow(() => assertJournalSetupAccess(actor, 'journal-a'));
+  assert.throws(() => assertJournalSetupAccess(actor, 'journal-b'));
+  assert.throws(() =>
+    assertJournalAccess(actor, 'journal-b', {
+      allowedRoles: ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR'],
+      allowedTaskTypes: ['ARTICLE_CHECK'],
+    }),
+  );
 });

@@ -15,6 +15,8 @@ export interface RequestAdminContext {
   email: string;
   username?: string | null;
   fullName: string;
+  authenticationPolicy?: 'EMAIL_OTP_ONLY' | 'PASSWORD_REQUIRED';
+  isProtectedAccount?: boolean;
   isActive: boolean;
   emailVerified: boolean;
   accountStatus:
@@ -35,6 +37,9 @@ export interface RequestAdminContext {
   roles: string[];
   permissions: string[];
   assignedJournalIds?: string[];
+  journalRoles?: Record<string, string[]>;
+  taskScopes?: Record<string, string[]>;
+  sessionIdleMinutes?: number;
   sessionId: string;
   csrfToken: string;
   lastLoginAt: string | null;
@@ -51,10 +56,13 @@ export const CurrentAdmin = createParamDecorator(
   },
 );
 
+/**
+ * Uses Express's proxy-aware `req.ip` (governed by `trust proxy`) rather than
+ * trusting attacker-controlled leftmost `X-Forwarded-For` values directly.
+ */
 export function getClientIp(req: Request): string | null {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length > 0) {
-    return fwd.split(',')[0].trim();
-  }
-  return req.ip || req.socket?.remoteAddress || null;
+  const raw = req.ip || req.socket?.remoteAddress || null;
+  if (!raw) return null;
+  const cleaned = raw.trim().slice(0, 64);
+  return /^[:a-fA-F0-9.%]+$/.test(cleaned) ? cleaned : null;
 }

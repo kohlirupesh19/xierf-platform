@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { Mail } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
 import type { PublicJournalFooterConfig, PublicJournalPageItem } from '@/lib/api';
+import { mailtoHref } from '@/lib/urls';
+import { SafeLink } from './SafeLink';
 
 export function JournalSiteFooter({
   journal,
@@ -13,6 +15,7 @@ export function JournalSiteFooter({
   footerConfig?: PublicJournalFooterConfig | null;
 }) {
   const base = `/journals/${journal.slug}`;
+  const editorialHref = mailtoHref(journal.editorialEmail);
 
   // Only published pages belonging to this journal that are marked for footer or policies
   const seen = new Set<string>();
@@ -46,10 +49,10 @@ export function JournalSiteFooter({
               {journal.shortDescription}
             </p>
           )}
-          {journal.editorialEmail && (
+          {editorialHref && (
             <p className="inline-flex items-center gap-1.5 pt-1 font-sans text-xs text-[#050505]">
               <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-              <a href={`mailto:${journal.editorialEmail}`} className="underline decoration-[#D8FD34] decoration-2 underline-offset-4">
+              <a href={editorialHref} className="underline decoration-[#D8FD34] decoration-2 underline-offset-4">
                 {journal.editorialEmail}
               </a>
             </p>
@@ -104,20 +107,13 @@ export function JournalSiteFooter({
                 })}
                 {footerConfig?.customLinks?.map((lnk, idx) => (
                   <li key={`custom-footer-${idx}`}>
-                    {lnk.openInNewTab || lnk.url.startsWith('http') ? (
-                      <a
-                        href={lnk.url}
-                        target={lnk.openInNewTab ? '_blank' : undefined}
-                        rel={lnk.openInNewTab ? 'noopener noreferrer' : undefined}
-                        className="hover:text-[#050505] hover:underline"
-                      >
-                        {lnk.label}
-                      </a>
-                    ) : (
-                      <Link href={lnk.url} className="hover:text-[#050505] hover:underline">
-                        {lnk.label}
-                      </Link>
-                    )}
+                    <SafeLink
+                      href={lnk.url}
+                      openInNewTab={lnk.openInNewTab}
+                      className="hover:text-[#050505] hover:underline"
+                    >
+                      {lnk.label}
+                    </SafeLink>
                   </li>
                 ))}
               </ul>

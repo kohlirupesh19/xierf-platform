@@ -1,6 +1,8 @@
 import { ExternalLink, Newspaper } from 'lucide-react';
 import { ANNOUNCEMENT_TYPE_LABELS } from '@ijfma/shared-types';
 import { formatDate, getAnnouncements } from '@/lib/api';
+import { safeHref } from '@/lib/urls';
+import { SafeLink } from '@/components/SafeLink';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { AnnouncementImage } from '@/components/AnnouncementImage';
 
@@ -53,16 +55,15 @@ export default async function NewsPage() {
               <p className="mt-2 font-body text-sm leading-relaxed text-ink-muted">
                 {item.description}
               </p>
-              {item.linkUrl && (
-                <a
+              {safeHref(item.linkUrl) && (
+                <SafeLink
                   href={item.linkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  openInNewTab
                   className="mt-3 inline-flex items-center gap-1 font-sans text-xs font-medium text-accent-blue hover:underline"
                 >
                   <span>Read more</span>
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
+                </SafeLink>
               )}
             </article>
           ))}

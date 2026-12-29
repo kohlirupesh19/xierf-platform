@@ -21,7 +21,7 @@ import { DashboardShell } from '@/components/DashboardShell';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
-import { apiRequest, ApiError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
 
 interface IssueArticleItem {
   id: string;
@@ -40,6 +40,7 @@ interface IssueArticleItem {
 
 interface IssueDetail {
   id: string;
+  journalId: string | null;
   volumeId: string;
   volumeNumber: number;
   issueNumber: number;
@@ -103,13 +104,17 @@ export default function IssueWorkbenchPage() {
   const [publishConfirm, setPublishConfirm] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [detail, val, unassigned] = await Promise.all([
-        apiRequest<IssueDetail>(`/admin/issues/${id}`),
-        apiRequest<ValidationResult>(`/admin/issues/${id}/validate`),
-        apiRequest<{ data: UnassignedArticle[] }>('/admin/articles?unassigned=true&limit=100'),
+      const [detail, val] = await Promise.all([
+        apiRequest<IssueDetail>(`/admin/issues/${id}`, { signal }),
+        apiRequest<ValidationResult>(`/admin/issues/${id}/validate`, { signal }),
       ]);
+      // Only articles of the same journal can join an issue.
+      const articleQuery = new URLSearchParams({ unassigned: 'true', limit: '100', journalId: detail.journalId ?? '' });
+      const unassigned = detail.journalId
+        ? await apiRequest<{ data: UnassignedArticle[] }>(`/admin/articles?${articleQuery}`, { signal })
+        : { data: [] };
       setIssue(detail);
       setValidation(val);
       setAvailableArticles(unassigned.data);
@@ -120,12 +125,15 @@ export default function IssueWorkbenchPage() {
       setIssueDoi(detail.issueDoi || '');
       setCoverImageId(detail.coverImageId);
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load issue');
     }
   }, [id]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   async function saveMetadata(e: React.FormEvent) {
@@ -160,7 +168,7 @@ export default function IssueWorkbenchPage() {
     setBusy(true);
     setError(null);
     try {
-      const uploaded = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image' });
+      const uploaded = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image', journalId: issue?.journalId });
       setCoverImageId(uploaded.id);
       await apiRequest(`/admin/issues/${id}`, {
         method: 'PATCH',

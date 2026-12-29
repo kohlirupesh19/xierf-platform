@@ -14,13 +14,16 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import type { z } from 'zod';
 import { PERMISSIONS } from '@ijfma/shared-types';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
 import { CsrfGuard, PermissionsGuard, SessionAuthGuard, SuperAdminGuard } from '../auth/guards';
 import { CurrentAdmin, RequirePermissions } from '../common/decorators';
+import { ZodValidationPipe } from '../common/http';
 import { sanitizeCmsHtml } from '../common/security';
+import { createMainPolicySchema, updateMainPolicySchema } from './site-content.schemas';
 
 function slugify(input: string): string {
   return input
@@ -62,24 +65,11 @@ export class MainWebsiteAdminController {
   @Post()
   @RequirePermissions(PERMISSIONS.PAGES_MANAGE)
   async createPolicy(
-    @Body()
-    body: {
-      title: string;
-      slug?: string;
-      summary?: string | null;
-      category?: string;
-      contentHtml: string;
-      isPublished?: boolean;
-      displayOrder?: number;
-      seoTitle?: string | null;
-      seoDescription?: string | null;
-      canonicalUrl?: string | null;
-    },
+    @Body(new ZodValidationPipe(createMainPolicySchema)) body: z.infer<typeof createMainPolicySchema>,
     @CurrentAdmin() admin: { id: string; email: string },
     @Req() req: Request,
   ) {
-    const title = (body.title || '').trim();
-    if (title.length < 2) throw new BadRequestException('Policy title must be at least 2 characters.');
+    const { title } = body;
 
     const slug = slugify(body.slug?.trim() || title);
     if (!slug) throw new BadRequestException('A valid URL slug is required.');
@@ -96,7 +86,7 @@ export class MainWebsiteAdminController {
         title,
         category: body.category?.trim() || 'Institutional Policy',
         summary: body.summary?.trim() || null,
-        contentHtml: sanitizeCmsHtml(body.contentHtml || ''),
+        contentHtml: sanitizeCmsHtml(body.contentHtml),
         seoTitle: body.seoTitle?.trim() || null,
         seoDescription: body.seoDescription?.trim() || null,
         canonicalUrl: body.canonicalUrl?.trim() || null,
@@ -129,19 +119,7 @@ export class MainWebsiteAdminController {
   @RequirePermissions(PERMISSIONS.PAGES_MANAGE)
   async updatePolicy(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body()
-    body: {
-      title?: string;
-      slug?: string;
-      summary?: string | null;
-      category?: string;
-      contentHtml?: string;
-      isPublished?: boolean;
-      displayOrder?: number;
-      seoTitle?: string | null;
-      seoDescription?: string | null;
-      canonicalUrl?: string | null;
-    },
+    @Body(new ZodValidationPipe(updateMainPolicySchema)) body: z.infer<typeof updateMainPolicySchema>,
     @CurrentAdmin() admin: { id: string; email: string },
     @Req() req: Request,
   ) {

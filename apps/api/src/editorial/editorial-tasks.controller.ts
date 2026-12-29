@@ -16,7 +16,12 @@ import { z } from 'zod';
 import { CurrentAdmin, type RequestAdminContext } from '../common/decorators';
 import { ZodValidationPipe } from '../common/http';
 import { PrismaService } from '../prisma/prisma.module';
-import { assertJournalAccess } from '../auth/guards';
+import { optionalDateStringSchema, optionalSafeInternalPathSchema } from '@ijfma/validation';
+import { hasJournalRole } from '../auth/guards';
+
+const TASK_CREATOR_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'];
+const TASK_MANAGER_ROLES = ['CHIEF_EDITOR'];
+const TASK_OVERVIEW_ROLES = ['CHIEF_EDITOR', 'JOURNAL_ADMIN'];
 
 const TASK_TYPES = [
   'CONTENT_PAGE',
@@ -36,9 +41,9 @@ const createTaskSchema = z.object({
   taskType: z.enum(TASK_TYPES).default('CONTENT_PAGE'),
   title: z.string().trim().min(3).max(240),
   instructions: z.string().trim().max(4000).optional().nullable(),
-  targetUrl: z.string().trim().max(300).optional().nullable(),
+  targetUrl: optionalSafeInternalPathSchema,
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
-  dueDate: z.string().trim().optional().nullable(),
+  dueDate: optionalDateStringSchema,
 });
 
 const updateTaskSchema = z.object({
@@ -46,7 +51,8 @@ const updateTaskSchema = z.object({
   completionNote: z.string().trim().max(3000).optional().nullable(),
   assignedToId: z.string().uuid().optional(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional(),
-  dueDate: z.string().trim().optional().nullable(),
+  // `.optional()` keeps an omitted date distinct from an explicit clear.
+  dueDate: optionalDateStringSchema.optional(),
 });
 
 @Controller('editorial')
@@ -81,11 +87,10 @@ export class EditorialTasksController {
     @Query('scope') scope: string | undefined,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    assertJournalAccess(actor, journalId);
-    const isChief =
-      actor.roles.includes('CHIEF_EDITOR') ||
-      actor.roles.includes('SUPER_ADMIN') ||
-      actor.roles.includes('JOURNAL_ADMIN');
+    const isChief = hasJournalRole(actor, journalId, TASK_OVERVIEW_ROLES);
+    if (!isChief && !(actor.assignedJournalIds ?? []).includes(journalId)) {
+      throw new ForbiddenException('You are not a member of this journal.');
+    }
 
     const [allTasks, allMembers] = await Promise.all([
       this.prisma.editorialTask.findMany({
@@ -140,7 +145,9 @@ export class EditorialTasksController {
       workloadMap.set(t.assignedToId, cur);
     }
 
-    const memberWorkload = filteredMembers.map((m) => ({
+    // Reviewer names and addresses are confidential to journal management.
+    const visibleMembers = isChief ? filteredMembers : filteredMembers.filter((m) => m.userId === actor.id);
+    const memberWorkload = visibleMembers.map((m) => ({
       userId: m.userId,
       fullName: m.user.fullName,
       email: m.user.email,
@@ -160,6 +167,17 @@ export class EditorialTasksController {
     };
   }
 
+  private findActiveMember(journalId: string, userId: string) {
+    return this.prisma.userJournalAssignment.findFirst({
+      where: { journalId, userId, isActive: true, status: 'ACTIVE' },
+      include: {
+        user: { select: { id: true, fullName: true, email: true } },
+        journal: { select: { acronym: true } },
+        role: { select: { name: true } },
+      },
+    });
+  }
+
   @Post('journals/:journalId/tasks')
   async createTask(
     @Param('journalId', ParseUUIDPipe) journalId: string,
@@ -167,28 +185,10 @@ export class EditorialTasksController {
     body: z.infer<typeof createTaskSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    if (
-      !actor.roles.includes('CHIEF_EDITOR') &&
-      !actor.roles.includes('MANAGING_EDITOR') &&
-      !actor.roles.includes('JOURNAL_ADMIN')
-    ) {
+    if (!hasJournalRole(actor, journalId, TASK_CREATOR_ROLES)) {
       throw new ForbiddenException('Only the journal Chief Editor can assign work to board members.');
     }
-    assertJournalAccess(actor, journalId);
-
-    const assignee = await this.prisma.userJournalAssignment.findFirst({
-      where: {
-        journalId,
-        userId: body.assignedToId,
-        isActive: true,
-        status: 'ACTIVE',
-      },
-      include: {
-        user: { select: { id: true, fullName: true, email: true } },
-        journal: { select: { acronym: true } },
-        role: { select: { name: true } },
-      },
-    });
+    const assignee = await this.findActiveMember(journalId, body.assignedToId);
     if (!assignee) {
       throw new BadRequestException('Selected user is not an active member of this journal.');
     }
@@ -247,12 +247,21 @@ export class EditorialTasksController {
     });
     if (!existing) throw new NotFoundException('Task not found.');
 
-    const isChief =
-      actor.roles.includes('CHIEF_EDITOR') &&
-      (actor.assignedJournalIds ?? []).includes(existing.journalId);
+    const isChief = hasJournalRole(actor, existing.journalId, TASK_MANAGER_ROLES);
     const isAssignee = existing.assignedToId === actor.id;
     if (!isChief && !isAssignee) {
       throw new ForbiddenException('You are not authorized to update this task.');
+    }
+    // Open tasks grant access, so a finished task must not be reopened by the person it grants access to.
+    if (existing.status === 'DONE' && !isChief) {
+      throw new ForbiddenException('This task is complete. Ask the Chief Editor to reopen it.');
+    }
+    if (body.assignedToId && isChief && body.assignedToId !== existing.assignedToId) {
+      const assignee = await this.findActiveMember(existing.journalId, body.assignedToId);
+      if (!assignee) throw new BadRequestException('Selected user is not an active member of this journal.');
+      if (assignee.role?.name === 'REVIEWER' && existing.taskType !== 'REVIEWER_TASK') {
+        throw new BadRequestException('Reviewers can only be given reviewer tasks.');
+      }
     }
 
     const updated = await this.prisma.editorialTask.update({
@@ -301,10 +310,9 @@ export class EditorialTasksController {
   ) {
     const existing = await this.prisma.editorialTask.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Task not found.');
-    if (!actor.roles.includes('CHIEF_EDITOR')) {
+    if (!hasJournalRole(actor, existing.journalId, TASK_MANAGER_ROLES)) {
       throw new ForbiddenException('Only the Chief Editor can delete tasks.');
     }
-    assertJournalAccess(actor, existing.journalId);
     await this.prisma.editorialTask.delete({ where: { id } });
     return { deleted: true };
   }

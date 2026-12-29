@@ -6,7 +6,10 @@ import {
   type PublicIssueDetail,
 } from '@ijfma/shared-types';
 import { formatDate } from '@/lib/api';
+import { publicationIdentity } from '@/lib/publication-identity';
+import { doiHref, downloadHref, resolveSubmissionTarget } from '@/lib/urls';
 import { IssueCover } from './IssueCover';
+import { SubmissionLink } from './SubmissionLink';
 
 export function IssueDetailView({
   issue,
@@ -22,14 +25,8 @@ export function IssueDetailView({
   badgeLabel?: string;
 }) {
   const pubDateFormatted = issue.publicationDate ? formatDate(issue.publicationDate) : null;
-  const rawSubmit = settings.googleFormUrl;
-  const isEmailSubmit = Boolean(rawSubmit && rawSubmit.includes('@') && !rawSubmit.includes('://'));
-  const submitHref = rawSubmit
-    ? isEmailSubmit
-      ? `mailto:${rawSubmit}?subject=${encodeURIComponent('Manuscript Submission')}`
-      : rawSubmit
-    : '/submission';
-  const submitExternal = Boolean(rawSubmit && !isEmailSubmit && !rawSubmit.startsWith('mailto:'));
+  const identity = publicationIdentity(issue.journal, settings);
+  const submissionTarget = resolveSubmissionTarget(identity.submissionTarget, identity.abbreviation);
 
   return (
     <div className="space-y-10">
@@ -38,7 +35,7 @@ export function IssueDetailView({
           role="status"
           className="rounded border border-gold-500 bg-gold-100 px-4 py-2.5 text-center font-sans text-xs font-medium text-navy-900"
         >
-          ADMINISTRATOR DRAFT PREVIEW ({previewStatus || 'DRAFT'}) — Rendered using the live IJFMA Issue presentation. Not publicly visible.
+          ADMINISTRATOR DRAFT PREVIEW ({previewStatus || 'DRAFT'}) — Rendered using the live issue presentation. Not publicly visible.
         </div>
       )}
 
@@ -52,9 +49,9 @@ export function IssueDetailView({
             issueNumber={issue.issueNumber}
             publicationYear={issue.publicationYear}
             publicationDateFormatted={pubDateFormatted}
-            journalName={settings.journalName}
-            journalAbbreviation={settings.journalAbbreviation}
-            issnOnline={settings.issnOnline}
+            journalName={identity.name}
+            journalAbbreviation={identity.abbreviation}
+            issnOnline={identity.issnOnline}
             isSpecialIssue={issue.isSpecialIssue}
           />
         </div>
@@ -88,7 +85,7 @@ export function IssueDetailView({
             <p className="font-sans text-sm text-ink-muted">
               <strong className="text-ink">Issue DOI:</strong>{' '}
               <a
-                href={`https://doi.org/${issue.issueDoi}`}
+                href={doiHref(issue.issueDoi)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-accent-blue hover:underline"
@@ -116,20 +113,18 @@ export function IssueDetailView({
           )}
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            {submitExternal ? (
-              <a
-                href={submitHref}
-                target="_blank"
-                rel="noopener noreferrer"
+            {submissionTarget ? (
+              <SubmissionLink
+                target={submissionTarget}
                 className="inline-flex items-center gap-2 rounded border border-border-hairline bg-white px-4 py-2 font-sans text-sm font-medium text-navy-900 transition-colors hover:bg-surface"
               >
                 <FileEdit className="h-4 w-4" aria-hidden="true" />
                 <span>Submit to Next Issue</span>
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
+              </SubmissionLink>
             ) : (
               <Link
-                href="/submission"
+                href={`${identity.homeHref ?? ''}/submission`}
                 className="inline-flex items-center gap-2 rounded border border-border-hairline bg-white px-4 py-2 font-sans text-sm font-medium text-navy-900 transition-colors hover:bg-surface"
               >
                 <FileEdit className="h-4 w-4" aria-hidden="true" />
@@ -181,7 +176,7 @@ export function IssueDetailView({
                         <>
                           {article.pageRange && <span aria-hidden="true">&bull;</span>}
                           <a
-                            href={`https://doi.org/${article.doi}`}
+                            href={doiHref(article.doi)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-accent-blue hover:underline"
@@ -217,9 +212,9 @@ export function IssueDetailView({
                         Read Article
                       </Link>
                     )}
-                    {article.pdfUrl && (
+                    {downloadHref(article.pdfUrl) && (
                       <a
-                        href={`${article.pdfUrl}?download=1`}
+                        href={downloadHref(article.pdfUrl) ?? undefined}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 rounded border border-border-hairline bg-white px-3 py-1.5 font-sans text-xs font-medium text-navy-900 transition-colors hover:bg-surface"

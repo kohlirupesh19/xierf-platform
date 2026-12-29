@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getArticleBySlug, getJournalSettings, SITE_URL } from '@/lib/api';
+import { publicationIdentity } from '@/lib/publication-identity';
+import { safeHttpUrl } from '@/lib/urls';
 import { ArticleDetailView } from '@/components/ArticleDetailView';
 
 export const dynamic = 'force-dynamic';
@@ -17,10 +19,13 @@ export async function generateMetadata({
   ]);
   if (!article) return { title: 'Article Not Found' };
 
+  const identity = publicationIdentity(article.journal, settings);
   const other: Record<string, string | string[]> = {
     citation_title: article.title,
-    citation_journal_title: settings.journalName,
-    citation_authors: article.authors.map((a) => a.fullName),
+    citation_journal_title: identity.name,
+    citation_journal_abbrev: article.journal?.standardAbbreviation ?? identity.abbreviation,
+    // Google Scholar reads one `citation_author` tag per author.
+    citation_author: article.authors.map((a) => a.fullName),
   };
   if (article.publicationDate) {
     other.citation_publication_date = article.publicationDate.slice(0, 10);
@@ -28,9 +33,11 @@ export async function generateMetadata({
   if (article.volumeNumber != null) other.citation_volume = String(article.volumeNumber);
   if (article.issueNumber != null) other.citation_issue = String(article.issueNumber);
   if (article.doi) other.citation_doi = article.doi;
-  if (article.pdfUrl) other.citation_pdf_url = article.pdfUrl;
+  const pdfUrl = safeHttpUrl(article.pdfUrl);
+  if (pdfUrl) other.citation_pdf_url = pdfUrl;
   if (article.keywords.length > 0) other.citation_keywords = article.keywords.join('; ');
-  if (settings.issnOnline) other.citation_issn = settings.issnOnline;
+  const issn = identity.issnOnline ?? identity.issnPrint;
+  if (issn) other.citation_issn = issn;
 
   return {
     title: article.title,

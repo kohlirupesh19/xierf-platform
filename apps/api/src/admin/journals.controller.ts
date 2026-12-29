@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
@@ -17,7 +18,9 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PERMISSIONS } from '@ijfma/shared-types';
+import type { z } from 'zod';
 import { createJournalSchema, updateJournalSchema } from '@ijfma/validation';
+import { createJournalPageSchema, reorderJournalPagesSchema, updateJournalPageSchema } from './site-content.schemas';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
@@ -25,7 +28,15 @@ import { RevalidationService } from '../revalidation/revalidation.module';
 import { assertJournalSetupAccess, CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
 import { CurrentAdmin, RequirePermissions, type RequestAdminContext } from '../common/decorators';
 import { SupervisoryService } from '../supervisory/supervisory.service';
-import { validateWithZod } from '../common/http';
+import {
+  JOURNAL_SCOPES,
+  accessibleJournalIds,
+  assertJournalScope,
+  emergencyReasonFrom,
+} from '../common/journal-scope';
+import { journalSlugRenameOperations } from './journal-slug-rename';
+import type { JournalPage, Prisma, ReviewResourceType } from '@prisma/client';
+import { validateWithZod, ZodValidationPipe } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
 import { PreviewTokenService } from '../common/preview-token.service';
 import { sanitizeCmsHtml } from '../common/security';
@@ -38,6 +49,32 @@ function normalizePageSlug(input: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+/** A journal's own copy of a page shared by all journals. */
+function journalCopyOf(
+  base: JournalPage,
+  journalId: string,
+  slug: string,
+  displayOrder: number,
+): Prisma.JournalPageUncheckedCreateInput {
+  return {
+    journalId,
+    slug,
+    displayOrder,
+    title: base.title,
+    category: base.category,
+    summary: base.summary,
+    contentHtml: base.contentHtml,
+    seoTitle: base.seoTitle,
+    seoDescription: base.seoDescription,
+    isPublished: base.isPublished,
+    isVisibleInNav: base.isVisibleInNav,
+    showInFooter: base.showInFooter,
+    showInSitemap: base.showInSitemap,
+    navigationGroup: base.navigationGroup,
+    isCustom: false,
+  };
 }
 
 @Controller('admin/journals')
@@ -76,19 +113,12 @@ export class JournalsController {
     @Query('status') status?: string,
     @Query('includeDeleted') includeDeleted?: string,
   ) {
-    const canViewAll =
-      admin.roles.includes('SUPER_ADMIN') ||
-      admin.roles.includes('PUBLISHER_ADMIN') ||
-      admin.permissions.includes(PERMISSIONS.JOURNALS_MANAGE);
-    const where: Record<string, unknown> = {};
-    if (!canViewAll) {
-      if (admin.roles.includes('CHIEF_EDITOR') || admin.roles.includes('EDITORIAL_BOARD')) {
-        where.id = { in: admin.assignedJournalIds ?? [] };
-      } else {
-        throw new BadRequestException('Not authorized to list journals.');
-      }
+    const accessibleIds = accessibleJournalIds(admin, JOURNAL_SCOPES.JOURNAL_LIST);
+    if (accessibleIds?.length === 0) {
+      throw new ForbiddenException('Not authorized to list journals.');
     }
-    if (includeDeleted !== 'true') {
+    const where: Record<string, unknown> = accessibleIds === null ? {} : { id: { in: accessibleIds } };
+    if (includeDeleted !== 'true' || accessibleIds !== null) {
       where.deletedAt = null;
     }
     if (status && ['DRAFT', 'ACTIVE', 'ARCHIVED'].includes(status)) {
@@ -154,7 +184,7 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
   async create(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     const data = validateWithZod(createJournalSchema, body);
@@ -201,11 +231,12 @@ export class JournalsController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException('Journal not found');
+    if (!existing || existing.deletedAt) throw new NotFoundException('Journal not found');
 
     const data = validateWithZod(updateJournalSchema, body);
     if (data.slug || data.acronym) {
@@ -224,13 +255,19 @@ export class JournalsController {
       }
     }
 
-    const updated = await this.prisma.journal.update({
-      where: { id },
-      data,
-      include: {
-        logo: { select: { id: true, storageKey: true } },
-        coverImage: { select: { id: true, storageKey: true } },
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const journal = await tx.journal.update({
+        where: { id },
+        data,
+        include: {
+          logo: { select: { id: true, storageKey: true } },
+          coverImage: { select: { id: true, storageKey: true } },
+        },
+      });
+      if (journal.slug !== existing.slug) {
+        await journalSlugRenameOperations(tx, id, existing.slug, journal.slug);
+      }
+      return journal;
     });
 
     await this.audit.log({
@@ -266,9 +303,10 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_PUBLISH)
   async publish(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({ where: { id } });
     if (!existing || existing.deletedAt) throw new NotFoundException('Journal not found');
 
@@ -316,9 +354,10 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_PUBLISH)
   async unpublish(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Journal not found');
 
@@ -360,9 +399,10 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_PUBLISH)
   async archive(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Journal not found');
 
@@ -402,17 +442,19 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_PUBLISH)
   async softDelete(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({
       where: { id },
-      include: { _count: { select: { issues: true, articles: true } } },
+      include: { _count: { select: { volumes: true, issues: true, articles: true, manuscripts: true } } },
     });
     if (!existing) throw new NotFoundException('Journal not found');
-    if (existing._count.issues > 0 || existing._count.articles > 0) {
+    const { volumes, issues, articles, manuscripts } = existing._count;
+    if (volumes + issues + articles + manuscripts > 0) {
       throw new BadRequestException(
-        'Cannot delete a journal that contains issues or articles. Archive it instead.',
+        'Cannot delete a journal that contains volumes, issues, articles, or manuscripts. Archive it instead.',
       );
     }
 
@@ -438,9 +480,10 @@ export class JournalsController {
   @RequirePermissions(PERMISSIONS.JOURNALS_PUBLISH)
   async restore(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const updated = await this.prisma.journal.update({
       where: { id },
       data: { deletedAt: null, status: 'DRAFT', isPublic: false },
@@ -458,7 +501,11 @@ export class JournalsController {
 
   @Post(':id/preview-token')
   @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
-  async createPreviewToken(@Param('id', ParseUUIDPipe) id: string) {
+  async createPreviewToken(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentAdmin() admin: RequestAdminContext,
+  ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const existing = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
     if (!existing) throw new NotFoundException('Journal not found');
     const signed = this.previewTokens.signToken('journal', existing.id, 900);
@@ -467,7 +514,11 @@ export class JournalsController {
 
   @Get(':id/export')
   @RequirePermissions(PERMISSIONS.JOURNALS_MANAGE)
-  async exportMetadata(@Param('id', ParseUUIDPipe) id: string) {
+  async exportMetadata(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentAdmin() admin: RequestAdminContext,
+  ) {
+    assertJournalScope(admin, id, JOURNAL_SCOPES.JOURNAL_LIFECYCLE);
     const j = await this.prisma.journal.findUnique({
       where: { id },
       include: {
@@ -488,6 +539,19 @@ export class JournalsController {
       exportedAt: new Date().toISOString(),
       journal: j,
     };
+  }
+
+  /** A page counts as a policy when either its stored or its requested category says so. */
+  private async assertPageEditable(
+    admin: RequestAdminContext,
+    journalId: string,
+    categories: Array<string | null | undefined>,
+  ): Promise<void> {
+    const isPolicy = categories.some((c) => (c ?? '').toUpperCase().includes('POLICY'));
+    const types: ReviewResourceType[] = isPolicy ? ['JOURNAL_PAGE', 'JOURNAL_POLICY'] : ['JOURNAL_PAGE'];
+    for (const type of types) {
+      await this.supervisory.assertNotRestricted(admin, journalId, type);
+    }
   }
 
   @Get(':id/pages')
@@ -611,38 +675,21 @@ export class JournalsController {
   @Post(':id/pages')
   async createCustomJournalPage(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body()
-    body: {
-      title: string;
-      slug?: string;
-      summary?: string | null;
-      contentHtml: string;
-      category?: string;
-      isPublished?: boolean;
-      isVisibleInNav?: boolean;
-      showInFooter?: boolean;
-      showInSitemap?: boolean;
-      navigationGroup?: string;
-      headingId?: string | null;
-      displayOrder?: number;
-      seoTitle?: string | null;
-      seoDescription?: string | null;
-      canonicalUrl?: string | null;
-    },
+    @Body(new ZodValidationPipe(createJournalPageSchema)) body: z.infer<typeof createJournalPageSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     assertJournalSetupAccess(admin, id);
     this.supervisory.assertRoutineOrEmergency(
       admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'create journal pages',
     );
     const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
     if (!journal) throw new NotFoundException('Journal not found');
 
-    const title = (body.title || '').trim();
-    if (title.length < 2) throw new BadRequestException('Page title must be at least 2 characters.');
+    await this.assertPageEditable(admin, id, [body.category]);
+    const { title } = body;
 
     const baseSlug = normalizePageSlug(body.slug?.trim() || title);
     if (!baseSlug) throw new BadRequestException('A valid URL slug is required.');
@@ -675,7 +722,7 @@ export class JournalsController {
         title,
         category: body.category?.trim() || 'GENERAL',
         summary: body.summary?.trim() || null,
-        contentHtml: sanitizeCmsHtml(body.contentHtml || ''),
+        contentHtml: sanitizeCmsHtml(body.contentHtml),
         seoTitle: body.seoTitle?.trim() || null,
         seoDescription: body.seoDescription?.trim() || null,
         canonicalUrl: body.canonicalUrl?.trim() || null,
@@ -723,55 +770,41 @@ export class JournalsController {
   @Patch(':id/pages/reorder')
   async reorderJournalPages(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { items: Array<{ baseSlug: string; displayOrder: number }> },
+    @Body(new ZodValidationPipe(reorderJournalPagesSchema)) body: z.infer<typeof reorderJournalPagesSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     assertJournalSetupAccess(admin, id);
     this.supervisory.assertRoutineOrEmergency(
       admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'reorder journal pages',
     );
     const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
     if (!journal) throw new NotFoundException('Journal not found');
-    if (!Array.isArray(body?.items) || body.items.length === 0) {
-      throw new BadRequestException('Items array is required.');
-    }
 
-    for (const item of body.items) {
-      const fullSlug = `${journal.slug}__${item.baseSlug}`;
-      const existing = await this.prisma.journalPage.findUnique({ where: { slug: fullSlug } });
-      if (existing) {
-        await this.prisma.journalPage.update({
-          where: { id: existing.id },
-          data: { displayOrder: item.displayOrder },
-        });
-      } else {
-        const base = await this.prisma.journalPage.findFirst({ where: { journalId: null, slug: item.baseSlug } });
-        if (base) {
-          await this.prisma.journalPage.create({
-            data: {
-              journalId: id,
-              slug: fullSlug,
-              title: base.title,
-              category: base.category,
-              summary: base.summary,
-              contentHtml: base.contentHtml,
-              seoTitle: base.seoTitle,
-              seoDescription: base.seoDescription,
-              displayOrder: item.displayOrder,
-              isPublished: base.isPublished,
-              isVisibleInNav: base.isVisibleInNav,
-              showInFooter: base.showInFooter,
-              showInSitemap: base.showInSitemap,
-              navigationGroup: base.navigationGroup,
-              isCustom: false,
-            },
-          });
-        }
-      }
-    }
+    await this.assertPageEditable(admin, id, ['POLICY']);
+    const fullSlug = (baseSlug: string) => `${journal.slug}__${baseSlug}`;
+    const baseSlugs = body.items.map((item) => item.baseSlug);
+    const [ownPages, sharedPages] = await Promise.all([
+      this.prisma.journalPage.findMany({
+        where: { slug: { in: baseSlugs.map(fullSlug) } },
+        select: { id: true, slug: true },
+      }),
+      this.prisma.journalPage.findMany({ where: { journalId: null, slug: { in: baseSlugs } } }),
+    ]);
+    const ownBySlug = new Map(ownPages.map((page) => [page.slug, page.id]));
+    const sharedBySlug = new Map(sharedPages.map((page) => [page.slug, page]));
+    const orderBySlug = new Map(body.items.map((item) => [item.baseSlug, item.displayOrder]));
+    await this.prisma.$transaction(
+      Array.from(orderBySlug).flatMap(([baseSlug, displayOrder]) => {
+        const ownId = ownBySlug.get(fullSlug(baseSlug));
+        if (ownId) return [this.prisma.journalPage.update({ where: { id: ownId }, data: { displayOrder } })];
+        const base = sharedBySlug.get(baseSlug);
+        // A shared page gets its own copy for this journal, so other journals keep their order.
+        return base ? [this.prisma.journalPage.create({ data: journalCopyOf(base, id, fullSlug(baseSlug), displayOrder) })] : [];
+      }),
+    );
 
     await this.audit.log({
       actorId: admin.id,
@@ -796,30 +829,14 @@ export class JournalsController {
   async upsertJournalPage(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('pageSlug') pageSlug: string,
-    @Body()
-    body: {
-      title: string;
-      summary?: string | null;
-      contentHtml: string;
-      isPublished?: boolean;
-      isVisibleInNav?: boolean;
-      showInFooter?: boolean;
-      showInSitemap?: boolean;
-      navigationGroup?: string;
-      headingId?: string | null;
-      displayOrder?: number;
-      seoTitle?: string | null;
-      seoDescription?: string | null;
-      canonicalUrl?: string | null;
-      category?: string;
-    },
+    @Body(new ZodValidationPipe(updateJournalPageSchema)) body: z.infer<typeof updateJournalPageSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     assertJournalSetupAccess(admin, id);
     this.supervisory.assertRoutineOrEmergency(
       admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'edit journal pages',
     );
     const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
@@ -827,7 +844,8 @@ export class JournalsController {
     const overrideSlug = `${journal.slug}__${pageSlug}`;
     const existing = await this.prisma.journalPage.findUnique({ where: { slug: overrideSlug } });
     const base = await this.prisma.journalPage.findFirst({ where: { journalId: null, slug: pageSlug } });
-    const sanitizedHtml = sanitizeCmsHtml(body.contentHtml || '');
+    await this.assertPageEditable(admin, id, [body.category, existing?.category, base?.category]);
+    const sanitizedHtml = sanitizeCmsHtml(body.contentHtml);
     const isPublished = body.isPublished ?? true;
 
     if (body.headingId) {
@@ -929,7 +947,7 @@ export class JournalsController {
     assertJournalSetupAccess(admin, id);
     this.supervisory.assertRoutineOrEmergency(
       admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'delete journal pages',
     );
     const journal = await this.prisma.journal.findUnique({ where: { id }, select: { id: true, slug: true } });
@@ -942,6 +960,7 @@ export class JournalsController {
     if (!existing) {
       throw new NotFoundException('No journal-specific override or custom page found to remove.');
     }
+    await this.assertPageEditable(admin, id, [existing.category]);
 
     await this.prisma.journalPage.delete({ where: { id: existing.id } });
 

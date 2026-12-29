@@ -2,10 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   Controller,
+  ForbiddenException,
   Delete,
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -27,7 +29,37 @@ import {
 import { buildAdminMediaUrl, buildPublicMediaUrl } from '../common/media-url';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
+import type { Prisma } from '@prisma/client';
+import { streamStoredFile } from '../storage/file-response';
 import { StorageService } from '../storage/storage.module';
+import { JOURNAL_SCOPES, accessibleJournalIds, assertJournalScope } from '../common/journal-scope';
+
+/** Every relation that can point at a media file. A file with any of these must not be deleted. */
+const MEDIA_REFERENCE_COUNTS = {
+  articleFiles: true,
+  issueCovers: true,
+  volumeCovers: true,
+  editorialPhotos: true,
+  announcementImages: true,
+  specialIssueBanners: true,
+  journalLogos: true,
+  journalCovers: true,
+  publisherLogos: true,
+  settingsLogo: true,
+  settingsFavicon: true,
+  manuscriptVersions: true,
+  reviewAttachments: true,
+} satisfies Prisma.MediaFileCountOutputTypeSelect;
+
+/** Confidential peer-review files are only ever served through the manuscript endpoints. */
+const NOT_PEER_REVIEW: Prisma.MediaFileWhereInput = {
+  manuscriptVersions: { none: {} },
+  reviewAttachments: { none: {} },
+};
+
+function countReferences(counts: Record<keyof typeof MEDIA_REFERENCE_COUNTS, number>): number {
+  return Object.values(counts).reduce((total, count) => total + count, 0);
+}
 
 @Controller('admin/media')
 @RequirePermissions(PERMISSIONS.MEDIA_MANAGE)
@@ -43,14 +75,62 @@ export class MediaController {
     return this.config.get<string>('API_PUBLIC_URL') || `http://localhost:${this.config.get<string>('PORT') || 4000}`;
   }
 
+  /**
+   * Journal staff see their journals' files and their own uploads. Unattached PRIVATE files belong to
+   * whoever uploaded them: they may be manuscripts an author has not submitted yet.
+   */
+  private visibleTo(actor: RequestAdminContext): Prisma.MediaFileWhereInput {
+    const journalIds = accessibleJournalIds(actor, JOURNAL_SCOPES.MEDIA);
+    const byScope: Prisma.MediaFileWhereInput =
+      journalIds === null ? { visibility: 'PUBLIC' } : { journalId: { in: journalIds }, visibility: 'PUBLIC' };
+    const privateByScope: Prisma.MediaFileWhereInput = {
+      visibility: 'PRIVATE',
+      journalId: journalIds === null ? { not: null } : { in: journalIds },
+    };
+    return { OR: [byScope, privateByScope, { uploadedById: actor.id }] };
+  }
+
+  private async findVisibleFile(id: string, actor: RequestAdminContext) {
+    const file = await this.prisma.mediaFile.findFirst({
+      where: { id, deletedAt: null, AND: [NOT_PEER_REVIEW, this.visibleTo(actor)] },
+      include: { _count: { select: MEDIA_REFERENCE_COUNTS } },
+    });
+    if (file) {
+      // Supplementary files are stored as an id list, not a relation.
+      const supplementary = await this.prisma.manuscriptVersion.count({ where: { supplementaryIds: { has: id } } });
+      if (supplementary === 0) return file;
+    }
+    throw new NotFoundException('Media file not found');
+  }
+
+  /** Files are filed under the chosen journal, or the uploader's only journal when none was sent. */
+  private resolveUploadJournalId(actor: RequestAdminContext, requested: string | undefined): string | null {
+    if (requested) {
+      assertJournalScope(actor, requested, JOURNAL_SCOPES.MEDIA);
+      return requested;
+    }
+    const journalIds = accessibleJournalIds(actor, JOURNAL_SCOPES.MEDIA);
+    if (journalIds?.length === 0) {
+      throw new ForbiddenException('You do not manage media on any journal.');
+    }
+    return journalIds?.length === 1 ? journalIds[0] : null;
+  }
+
   @Get()
   async list(
+    @CurrentAdmin() actor: RequestAdminContext,
     @Query('q') q?: string,
     @Query('kind') kind?: string,
     @Query('visibility') visibility?: string,
+    @Query('journalId') journalId?: string,
   ) {
     const base = this.getApiBaseUrl();
-    const where: Record<string, unknown> = { deletedAt: null };
+    if (journalId) assertJournalScope(actor, journalId, JOURNAL_SCOPES.MEDIA);
+    const where: Prisma.MediaFileWhereInput = {
+      deletedAt: null,
+      AND: [NOT_PEER_REVIEW, this.visibleTo(actor)],
+      ...(journalId ? { journalId } : {}),
+    };
     if (visibility === 'PUBLIC' || visibility === 'PRIVATE') where.visibility = visibility;
     if (kind === 'pdf') where.mimeType = 'application/pdf';
     if (kind === 'image') where.mimeType = { startsWith: 'image/' };
@@ -65,29 +145,14 @@ export class MediaController {
       include: {
         uploadedBy: { select: { email: true, fullName: true } },
         _count: {
-          select: {
-            articleFiles: true,
-            issueCovers: true,
-            volumeCovers: true,
-            editorialPhotos: true,
-            announcementImages: true,
-            settingsLogo: true,
-            settingsFavicon: true,
-          },
+          select: MEDIA_REFERENCE_COUNTS,
         },
       },
     });
 
     return {
       data: files.map((f) => {
-        const refCount =
-          f._count.articleFiles +
-          f._count.issueCovers +
-          f._count.volumeCovers +
-          f._count.editorialPhotos +
-          f._count.announcementImages +
-          f._count.settingsLogo +
-          f._count.settingsFavicon;
+        const refCount = countReferences(f._count);
         return {
           id: f.id,
           originalName: f.originalName,
@@ -118,6 +183,7 @@ export class MediaController {
     @UploadedFile() file: Express.Multer.File | undefined,
     @Query('visibility') visibilityQuery: string | undefined,
     @Query('expectedKind') expectedKindQuery: string | undefined,
+    @Query('journalId') journalIdQuery: string | undefined,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
@@ -134,6 +200,7 @@ export class MediaController {
           ? 'image'
           : undefined;
 
+    const journalId = this.resolveUploadJournalId(actor, journalIdQuery);
     const stored = await this.storage.saveValidatedFile(file.buffer, visibility, expectedKind);
     const safeOriginalName = (file.originalname || 'upload').replace(/[^\w.\- ]/g, '_').slice(0, 180);
 
@@ -147,6 +214,7 @@ export class MediaController {
         visibility,
         storageProvider: stored.storageProvider,
         uploadedById: actor.id,
+        journalId,
       },
     });
 
@@ -183,51 +251,26 @@ export class MediaController {
 
   @Get(':id/download')
   async download(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentAdmin() actor: RequestAdminContext,
     @Res({ passthrough: true }) res: Response,
-  ) {
-    const file = await this.prisma.mediaFile.findFirst({ where: { id, deletedAt: null } });
-    if (!file) throw new NotFoundException('Media file not found');
-    const buffer = await this.storage.readFileBuffer(file.storageKey, file.storageProvider as 'local' | 's3');
-    const safeName = file.originalName.replace(/[^\w.-]/g, '_').slice(0, 120);
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, no-store');
-    return new StreamableFile(buffer);
+  ): Promise<StreamableFile> {
+    const file = await this.findVisibleFile(id, actor);
+    return streamStoredFile(this.storage, res, file, {
+      fileName: file.originalName,
+      disposition: 'inline',
+      cacheControl: 'private, no-store',
+    });
   }
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const file = await this.prisma.mediaFile.findFirst({
-      where: { id, deletedAt: null },
-      include: {
-        _count: {
-          select: {
-            articleFiles: true,
-            issueCovers: true,
-            volumeCovers: true,
-            editorialPhotos: true,
-            announcementImages: true,
-            settingsLogo: true,
-            settingsFavicon: true,
-          },
-        },
-      },
-    });
-    if (!file) throw new NotFoundException('Media file not found');
-    const refs =
-      file._count.articleFiles +
-      file._count.issueCovers +
-      file._count.volumeCovers +
-      file._count.editorialPhotos +
-      file._count.announcementImages +
-      file._count.settingsLogo +
-      file._count.settingsFavicon;
+    const file = await this.findVisibleFile(id, actor);
+    const refs = countReferences(file._count);
     if (refs > 0) {
       throw new ConflictException(
         `This file is currently linked to ${refs} record(s) and cannot be deleted.`,

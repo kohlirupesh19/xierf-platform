@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ExternalLink,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { HtmlPreview } from '@/components/HtmlPreview';
 import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
 
 export interface JournalPageRecord {
@@ -54,6 +55,32 @@ function slugifyTitle(input: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+interface PageDraft {
+  title: string;
+  summary: string;
+  contentHtml: string;
+  category: string;
+  isPublished: boolean;
+  showInSitemap: boolean;
+  seoTitle: string;
+  seoDescription: string;
+  canonicalUrl: string;
+}
+
+function toDraft(page: JournalPageRecord | null): PageDraft {
+  return {
+    title: page?.title ?? '',
+    summary: page?.summary ?? '',
+    contentHtml: page?.contentHtml ?? '',
+    category: page?.category ?? 'General',
+    isPublished: page?.isPublished ?? true,
+    showInSitemap: page?.showInSitemap ?? true,
+    seoTitle: page?.seoTitle ?? '',
+    seoDescription: page?.seoDescription ?? '',
+    canonicalUrl: page?.canonicalUrl ?? '',
+  };
 }
 
 function getStatusBadge(
@@ -139,17 +166,15 @@ export function JournalPagesManager({
     return Array.from(new Set([...defaults, ...existing]));
   }, [pages]);
 
-  const [draft, setDraft] = useState({
-    title: selectedPage?.title || '',
-    summary: selectedPage?.summary || '',
-    contentHtml: selectedPage?.contentHtml || '',
-    category: selectedPage?.category || 'General',
-    isPublished: selectedPage?.isPublished ?? true,
-    showInSitemap: selectedPage?.showInSitemap ?? true,
-    seoTitle: selectedPage?.seoTitle || '',
-    seoDescription: selectedPage?.seoDescription || '',
-    canonicalUrl: selectedPage?.canonicalUrl || '',
-  });
+  const [draft, setDraft] = useState<PageDraft>(() => toDraft(selectedPage));
+
+  // Pages can arrive after this form is on screen. Without this the form would stay blank while a page
+  // counts as selected, and saving would erase that page. Unsaved edits are never replaced.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(toDraft(selectedPage));
+  }, [selectedPage]);
 
   const [newPage, setNewPage] = useState({
     title: '',
@@ -163,17 +188,7 @@ export function JournalPagesManager({
 
   function loadPageIntoDraft(p: JournalPageRecord) {
     setSelectedSlug(p.baseSlug);
-    setDraft({
-      title: p.title,
-      summary: p.summary || '',
-      contentHtml: p.contentHtml,
-      category: p.category,
-      isPublished: p.isPublished,
-      showInSitemap: p.showInSitemap ?? true,
-      seoTitle: p.seoTitle || '',
-      seoDescription: p.seoDescription || '',
-      canonicalUrl: p.canonicalUrl || '',
-    });
+    setDraft(toDraft(p));
     setDirty(false);
     setPreviewMode(false);
     setError(null);
@@ -187,7 +202,7 @@ export function JournalPagesManager({
     loadPageIntoDraft(p);
   }
 
-  function updateDraft<K extends keyof typeof draft>(key: K, value: (typeof draft)[K]) {
+  function updateDraft<K extends keyof PageDraft>(key: K, value: PageDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
     setDirty(true);
   }
@@ -595,9 +610,9 @@ export function JournalPagesManager({
             <div>
               <label htmlFor="page-edit-content" className="block text-xs font-semibold">Content (HTML / Safe Markup)</label>
               {previewMode ? (
-                <div
+                <HtmlPreview
+                  html={draft.contentHtml}
                   className="academic-prose mt-1 max-h-[340px] overflow-y-auto rounded border border-slate-300 bg-slate-50 p-4 text-sm"
-                  dangerouslySetInnerHTML={{ __html: draft.contentHtml }}
                 />
               ) : (
                 <textarea

@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -64,6 +65,7 @@ export class PortalAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Get('invitations/preview')
   previewInvitation(@Query('token') token: string) {
     return this.portal.previewInvitation(token || '');
@@ -145,7 +147,7 @@ export class PortalAuthController {
 
   @Post('notifications/:id/read')
   @HttpCode(HttpStatus.OK)
-  markRead(@CurrentAdmin() admin: RequestAdminContext, @Param('id') id: string) {
+  markRead(@CurrentAdmin() admin: RequestAdminContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.portal.markNotificationRead(admin, id);
   }
 }

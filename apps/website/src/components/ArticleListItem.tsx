@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, Download } from 'lucide-react';
 import { ARTICLE_TYPE_LABELS, type PublicArticleSummary } from '@ijfma/shared-types';
 import { formatDate } from '@/lib/api';
+import { doiHref, downloadHref } from '@/lib/urls';
 
 export function ArticleListItem({
   article,
@@ -12,6 +13,7 @@ export function ArticleListItem({
   showKeywords?: boolean;
   compact?: boolean;
 }) {
+  const pdfDownloadUrl = downloadHref(article.pdfUrl);
   const maxAbstract = compact ? 220 : 280;
   const excerpt =
     article.abstract.length > maxAbstract
@@ -33,6 +35,12 @@ export function ArticleListItem({
 
         {article.publicationDate && (
           <span>Published: {formatDate(article.publicationDate)}</span>
+        )}
+
+        {article.journal && (
+          <Link href={`/journals/${article.journal.slug}`} className="font-medium text-[#050505] hover:underline">
+            &bull; {article.journal.acronym}
+          </Link>
         )}
 
         {article.volumeNumber != null && article.issueNumber != null && (
@@ -81,7 +89,7 @@ export function ArticleListItem({
         <div className="font-sans text-[12px] text-[#525252]">
           {article.doi && (
             <a
-              href={`https://doi.org/${article.doi}`}
+              href={doiHref(article.doi)}
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-[#050505] underline decoration-[#D8FD34] decoration-2 underline-offset-4"
@@ -100,9 +108,9 @@ export function ArticleListItem({
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
 
-          {article.pdfUrl && (
+          {pdfDownloadUrl && (
             <a
-              href={`${article.pdfUrl}?download=1`}
+              href={pdfDownloadUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-[36px] items-center gap-1.5 rounded-full bg-[#D8FD34] px-4 font-sans text-[12px] font-bold text-[#050505] transition-transform hover:-translate-y-0.5"

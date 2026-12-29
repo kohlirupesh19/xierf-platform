@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Calendar, Clock, Share2, User } from 'lucide-rea
 import { formatDate, getBlogBySlug, listPublishedBlogs, SITE_URL } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
+import { JsonLd } from '@/components/JsonLd';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,10 +67,7 @@ export default async function BlogDetailPage({ params }: { params: Promise<{ slu
 
   return (
     <article className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
+      <JsonLd data={jsonLd} />
 
       <Breadcrumbs
         items={[

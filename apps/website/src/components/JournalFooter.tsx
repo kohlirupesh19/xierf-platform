@@ -1,53 +1,23 @@
 import Link from 'next/link';
-import {
-  getPublicPageHref,
-  type JournalSettingsPublic,
-  type PublicPageNavItem,
-} from '@ijfma/shared-types';
+import type { JournalSettingsPublic } from '@ijfma/shared-types';
+import type { PublicMainSitePolicy } from '@/lib/api';
+import { commonPolicyLinks } from '@/lib/policy-links';
+import { mailtoHref, safeHttpUrl } from '@/lib/urls';
 import { CookieSettingsButton } from './CookieSettingsButton';
-
-const JOURNAL_ONLY_POLICY_SLUGS = new Set([
-  'about-the-journal',
-  'journal-information',
-  'editorial-board',
-  'publication-ethics',
-  'peer-review-policy',
-  'plagiarism-policy',
-  'research-integrity',
-  'research-misconduct',
-  'authorship-and-contributions',
-  'conflict-of-interest',
-  'retraction-and-corrections',
-  'complaints-and-appeals',
-  'ai-use-and-disclosure-policy',
-  'data-availability-and-reproducibility',
-  'human-and-animal-research-ethics',
-  'informed-consent',
-  'copyright-and-licensing',
-  'open-access-policy',
-  'author-guidelines',
-  'manuscript-preparation',
-  'publication-workflow',
-  'faq',
-]);
-
 export function JournalFooter({
   settings,
   pages = [],
 }: {
   settings: JournalSettingsPublic;
-  pages?: PublicPageNavItem[];
+  pages?: PublicMainSitePolicy[];
 }) {
+  const contactEmail = settings.editorialEmail || settings.journalEmail;
+  const contactHref = mailtoHref(contactEmail);
   const year = new Date().getFullYear();
-  const socialEntries = Object.entries(settings.socialLinks || {}).filter(([, url]) => Boolean(url));
-  const commonPolicyPages = pages
-    .filter(
-      (p) =>
-        (p.category === 'POLICY' || p.category === 'GENERAL') &&
-        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
-    )
-    .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title));
-
+  const socialEntries = Object.entries(settings.socialLinks || {}).flatMap(([name, raw]) => {
+    const url = safeHttpUrl(raw);
+    return url ? [{ name, url }] : [];
+  });
   return (
     <footer className="mt-16 w-full border-t border-[#E5E5E5] bg-[#F6F6F6] text-[#050505]">
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
@@ -68,14 +38,14 @@ export function JournalFooter({
             <p className="max-w-md font-body text-[14px] leading-[21px] text-[#525252]">
               <strong className="font-semibold text-[#050505]">XIERF</strong> — Excellence, Innovation, Education, Research and Future. An international academic and research organization supporting peer-reviewed journals, scholarly blogs, and institutional initiatives.
             </p>
-            {(settings.editorialEmail || settings.journalEmail) && (
+            {contactHref && (
               <p className="font-sans text-[12px] text-[#525252]">
                 Contact:{' '}
                 <a
-                  href={`mailto:${settings.editorialEmail || settings.journalEmail}`}
+                  href={contactHref}
                   className="font-medium text-[#050505] underline decoration-[#D8FD34] decoration-2 underline-offset-4"
                 >
-                  {settings.editorialEmail || settings.journalEmail}
+                  {contactEmail}
                 </a>
               </p>
             )}
@@ -122,7 +92,7 @@ export function JournalFooter({
               </ul>
               {socialEntries.length > 0 && (
                 <div className="flex flex-wrap gap-3 pt-1 font-sans text-[12px]">
-                  {socialEntries.map(([name, url]) => (
+                  {socialEntries.map(({ name, url }) => (
                     <a
                       key={name}
                       href={url}
@@ -145,22 +115,11 @@ export function JournalFooter({
             &copy; {year} XIERF — Excellence, Innovation, Education, Research and Future. All rights reserved.
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
-            {commonPolicyPages.length > 0 ? (
-              commonPolicyPages.map((p) => (
-                <Link
-                  key={p.id}
-                  href={getPublicPageHref(p.slug)}
-                  className="hover:text-[#050505] hover:underline"
-                >
-                  {p.title}
-                </Link>
-              ))
-            ) : (
-              <>
-                <Link href="/policies/privacy-policy" className="hover:text-[#050505] hover:underline">Privacy Policy</Link>
-                <Link href="/policies/disclaimer" className="hover:text-[#050505] hover:underline">Disclaimer &amp; Terms</Link>
-              </>
-            )}
+            {commonPolicyLinks(pages).map((link) => (
+              <Link key={link.href} href={link.href} className="hover:text-[#050505] hover:underline">
+                {link.label}
+              </Link>
+            ))}
             <CookieSettingsButton />
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -17,8 +18,37 @@ import type {
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { MailerService } from '../mailer/mailer.module';
-import { assertJournalAccess } from '../auth/guards';
+import { getJournalRoles, isGlobalPublisherManager } from '../auth/guards';
 import type { RequestAdminContext } from '../common/decorators';
+import { JOURNAL_SCOPES, assertJournalScope } from '../common/journal-scope';
+import { sha256Hex } from '../common/security';
+import { substantiveChanges } from './approval-snapshot';
+
+const MIN_EMERGENCY_REASON_LENGTH = 10;
+const OPEN_REVIEW_STATUSES: ReviewRequestStatus[] = [
+  'DRAFT',
+  'SUBMITTED',
+  'PENDING_REVIEW',
+  'UNDER_REVIEW',
+  'CHANGES_REQUESTED',
+  'RESUBMITTED',
+];
+const AWAITING_DECISION: ReviewRequestStatus[] = ['SUBMITTED', 'PENDING_REVIEW', 'UNDER_REVIEW', 'RESUBMITTED'];
+const INACTIVE_REVIEW_STATUSES: ReviewRequestStatus[] = ['DRAFT', 'WITHDRAWN', 'SUPERSEDED'];
+
+type EffectiveDecision = 'APPROVE' | 'REQUEST_CHANGES' | 'UNDER_REVIEW' | 'ESCALATE';
+
+/** Which current statuses each supervisory decision may be applied to. */
+export const DECISION_PRECONDITIONS: Record<EffectiveDecision, ReviewRequestStatus[]> = {
+  APPROVE: AWAITING_DECISION,
+  // An approval can be withdrawn by asking for changes.
+  REQUEST_CHANGES: [...AWAITING_DECISION, 'CHANGES_REQUESTED', 'APPROVED'],
+  UNDER_REVIEW: ['SUBMITTED', 'PENDING_REVIEW', 'RESUBMITTED', 'UNDER_REVIEW'],
+  ESCALATE: [...AWAITING_DECISION, 'CHANGES_REQUESTED'],
+};
+
+const CONCURRENT_UPDATE_MESSAGE =
+  'This review was updated by someone else. Reload it and check the latest version before continuing.';
 
 const DEFAULT_DEADLINE_DAYS: Record<ReviewResourceType, number> = {
   VOLUME: 5,
@@ -53,7 +83,7 @@ function computeChangedFields(
 function makeReferenceCode(resourceType: ReviewResourceType): string {
   const year = new Date().getUTCFullYear();
   const short = resourceType.slice(0, 3).toUpperCase();
-  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const rand = randomBytes(4).toString('hex').toUpperCase();
   const ts = String(Date.now()).slice(-4);
   return `REV-${year}-${short}-${ts}${rand}`;
 }
@@ -126,12 +156,30 @@ export class SupervisoryService {
       return { isEmergency: false, reason: null };
     }
     const cleaned = (emergencyReason || '').trim();
-    if (cleaned.length >= 10) {
+    if (cleaned.length >= MIN_EMERGENCY_REASON_LENGTH) {
+      this.auditEmergency(actor, cleaned, actionLabel);
       return { isEmergency: true, reason: cleaned };
     }
     throw new ForbiddenException(
       `Routine action blocked: Super Admin operates in supervisory mode and cannot routinely ${actionLabel}. Assign a Chief Editor or Editor, or provide an audited emergency intervention reason (min 10 characters).`,
     );
+  }
+
+  private auditEmergency(
+    actor: RequestAdminContext,
+    reason: string,
+    actionLabel: string,
+    resource?: { type: string; id: string },
+  ): void {
+    // AuditService.log handles and reports its own persistence failures.
+    void this.audit.log({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'supervisory.emergency_intervention',
+      resourceType: resource?.type ?? 'supervisory_override',
+      resourceId: resource?.id ?? null,
+      metadata: { actionLabel, reason },
+    });
   }
 
   async logActivity(params: {
@@ -187,6 +235,7 @@ export class SupervisoryService {
             status: v.status,
             startDate: v.startDate?.toISOString() ?? null,
             endDate: v.endDate?.toISOString() ?? null,
+            coverImageId: v.coverImageId,
             issueCount: v._count.issues,
             articleCount: v._count.articles,
           },
@@ -198,6 +247,29 @@ export class SupervisoryService {
           include: {
             volume: { select: { volumeNumber: true, publicationYear: true } },
             _count: { select: { issueArticles: true } },
+            issueArticles: {
+              orderBy: { displayOrder: 'asc' },
+              select: {
+                article: {
+                  select: {
+                    id: true,
+                    title: true,
+                    abstract: true,
+                    keywords: true,
+                    doi: true,
+                    articleAuthors: {
+                      orderBy: { authorOrder: 'asc' },
+                      select: { author: { select: { fullName: true } } },
+                    },
+                    articleFiles: {
+                      where: { isCurrent: true },
+                      orderBy: [{ role: 'asc' }, { version: 'asc' }],
+                      select: { mediaFileId: true },
+                    },
+                  },
+                },
+              },
+            },
           },
         });
         if (!i || !i.journalId) throw new NotFoundException('Issue not found or not linked to a journal.');
@@ -216,7 +288,12 @@ export class SupervisoryService {
             isSpecialIssue: i.isSpecialIssue,
             issueDoi: i.issueDoi,
             status: i.status,
+            coverImageId: i.coverImageId,
             articleCount: i._count.issueArticles,
+            // The fingerprint ties the approval to each article's reviewed content.
+            articles: i.issueArticles.map(
+              ({ article }) => `${article.title} [${sha256Hex(JSON.stringify(article)).slice(0, 12)}]`,
+            ),
           },
         };
       }
@@ -232,8 +309,10 @@ export class SupervisoryService {
             },
             articleFiles: {
               where: { isCurrent: true },
-              select: { role: true, label: true, version: true },
+              orderBy: [{ role: 'asc' }, { version: 'asc' }],
+              select: { role: true, label: true, version: true, mediaFileId: true },
             },
+            references: { orderBy: { order: 'asc' }, select: { citationText: true } },
           },
         });
         if (!a || !a.journalId) throw new NotFoundException('Article not found or not linked to a journal.');
@@ -256,6 +335,20 @@ export class SupervisoryService {
             issueNumber: a.primaryIssue?.issueNumber ?? null,
             authors: a.articleAuthors.map((aa) => `${aa.author.fullName}${aa.author.affiliation ? ` (${aa.author.affiliation})` : ''}`),
             files: a.articleFiles.map((f) => `${f.role} v${f.version}`),
+            fileIds: a.articleFiles.map((f) => `${f.role}:${f.mediaFileId}`),
+            authorAffiliations: a.articleAuthors.map((aa) => aa.affiliationSnap),
+            references: a.references.map((r) => r.citationText),
+            slug: a.slug,
+            subjectCategory: a.subjectCategory,
+            license: a.license,
+            copyrightStatement: a.copyrightStatement,
+            fundingStatement: a.fundingStatement,
+            conflictOfInterest: a.conflictOfInterest,
+            acknowledgements: a.acknowledgements,
+            authorContributions: a.authorContributions,
+            dataAvailability: a.dataAvailability,
+            ethicsStatement: a.ethicsStatement,
+            aiDisclosure: a.aiDisclosure,
           },
         };
       }
@@ -273,6 +366,9 @@ export class SupervisoryService {
             aimsAndScope: s.aimsAndScope,
             keywords: s.keywords,
             submissionDeadline: s.submissionDeadline?.toISOString() ?? null,
+            submissionInstructions: s.submissionInstructions,
+            submissionUrl: s.submissionUrl,
+            bannerFileId: s.bannerFileId,
             status: s.status,
           },
         };
@@ -290,6 +386,7 @@ export class SupervisoryService {
             researchTopics: c.researchTopics,
             guestEditors: c.guestEditors,
             submissionDeadline: c.submissionDeadline?.toISOString() ?? null,
+            submissionUrl: c.submissionUrl,
             status: c.status,
           },
         };
@@ -311,6 +408,7 @@ export class SupervisoryService {
             isTemplate: !p.journalId,
             contentLength: p.contentHtml.length,
             contentPreview: p.contentHtml.slice(0, 600),
+            contentHash: sha256Hex(p.contentHtml),
           },
         };
       }
@@ -530,9 +628,7 @@ export class SupervisoryService {
         journalId,
         resourceType: params.resourceType,
         resourceId: params.resourceId,
-        status: {
-          in: ['DRAFT', 'SUBMITTED', 'PENDING_REVIEW', 'UNDER_REVIEW', 'CHANGES_REQUESTED', 'RESUBMITTED'],
-        },
+        status: { in: OPEN_REVIEW_STATUSES },
       },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -598,6 +694,15 @@ export class SupervisoryService {
       const refCode = makeReferenceCode(params.resourceType);
 
       saved = await this.prisma.$transaction(async (tx) => {
+        await tx.reviewRequest.updateMany({
+          where: {
+            journalId,
+            resourceType: params.resourceType,
+            resourceId: params.resourceId,
+            status: 'APPROVED',
+          },
+          data: { status: 'SUPERSEDED' },
+        });
         const req = await tx.reviewRequest.create({
           data: {
             referenceCode: refCode,
@@ -667,7 +772,7 @@ export class SupervisoryService {
     if (resourceIds.length === 0) return map;
     const rows = await this.prisma.reviewRequest.findMany({
       where: { resourceType, resourceId: { in: resourceIds } },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { createdAt: 'desc' },
       select: {
         id: true,
         referenceCode: true,
@@ -694,9 +799,95 @@ export class SupervisoryService {
   }
 
   /**
-   * Publication approval gate for VOLUME, ISSUE, and ARTICLE:
-   * Before publishing, the item (or its parent Volume) must be APPROVED by Super Admin.
-   * Non-publication resources (pages, policies, profile, etc.) use the change-request workflow and are not blocked.
+   * True when the resource's most recent review is approved and still matches the live record.
+   * An approval whose content has since been edited is marked SUPERSEDED so it can be resubmitted.
+   */
+  async hasCurrentApproval(
+    journalId: string,
+    resourceType: ReviewResourceType,
+    resourceId: string,
+  ): Promise<{ approved: boolean; changedFields: string[]; latestStatus: ReviewRequestStatus | null }> {
+    const latest = await this.prisma.reviewRequest.findFirst({
+      where: { journalId, resourceType, resourceId, status: { notIn: INACTIVE_REVIEW_STATUSES } },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        versions: { where: { isApprovedSnapshot: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
+      },
+    });
+    const latestStatus = latest?.status ?? null;
+    if (latest?.status !== 'APPROVED') return { approved: false, changedFields: [], latestStatus };
+
+    const approvedSnapshot = latest.versions[0]?.snapshotJson as Record<string, unknown> | undefined;
+    if (!approvedSnapshot) return { approved: false, changedFields: [], latestStatus };
+
+    const live = await this.fetchResourceSnapshot(resourceType, resourceId);
+    const changedFields = substantiveChanges(resourceType, approvedSnapshot, live.snapshot);
+    if (changedFields.length === 0) return { approved: true, changedFields, latestStatus };
+
+    await this.prisma.reviewRequest.updateMany({
+      where: { id: latest.id, status: 'APPROVED' },
+      data: { status: 'SUPERSEDED' },
+    });
+    return { approved: false, changedFields, latestStatus: 'SUPERSEDED' };
+  }
+
+  /**
+   * Call after editing or publishing a journal resource. Invalidates an approval the change made stale.
+   * When the resource is live without a current approval, it is queued for Super Admin review
+   * (or only logged, when the journal's policy is NOTIFICATION_ONLY).
+   */
+  async reviewLiveChange(
+    actor: RequestAdminContext,
+    resource: { journalId: string | null; type: ReviewResourceType; id: string; isLive: boolean },
+    changeSummary: string,
+  ): Promise<void> {
+    const { journalId, type, id, isLive } = resource;
+    if (!journalId) return;
+    const { approved, changedFields, latestStatus } = await this.hasCurrentApproval(journalId, type, id);
+    // While corrections are outstanding, the editor resubmits explicitly once they are finished.
+    if (!isLive || approved || latestStatus === 'CHANGES_REQUESTED') return;
+    await this.submitForReview({
+      actor,
+      resourceType: type,
+      resourceId: id,
+      changeSummary:
+        changedFields.length > 0 ? `${changeSummary} Changed: ${changedFields.join(', ')}.` : changeSummary,
+      priority: 'HIGH',
+      notifyByEmail: false,
+    });
+  }
+
+  /** RESTRICTED resources may only be changed or published by publisher-level administrators. */
+  async assertNotRestricted(
+    actor: RequestAdminContext,
+    journalId: string | null | undefined,
+    resourceType: ReviewResourceType,
+  ): Promise<void> {
+    if (!journalId || isGlobalPublisherManager(actor)) return;
+    const { reviewMode } = await this.getEffectivePolicy(journalId, resourceType);
+    if (reviewMode === 'RESTRICTED') {
+      throw new ForbiddenException(
+        `Publisher policy restricts ${resourceType.toLowerCase().replace(/_/g, ' ')} changes on this journal to publisher administrators.`,
+      );
+    }
+  }
+
+  /** New records have never been reviewed, so they may only start out public if policy needs no approval. */
+  async assertMayCreatePublished(
+    journalId: string | null,
+    resourceType: ReviewResourceType,
+  ): Promise<void> {
+    if (!journalId) return;
+    const { reviewMode } = await this.getEffectivePolicy(journalId, resourceType);
+    if (reviewMode === 'APPROVAL_REQUIRED' || reviewMode === 'RESTRICTED') {
+      throw new ConflictException('Save this as a draft and send it for Super Admin approval before publishing it.');
+    }
+  }
+
+  /**
+   * Publication gate driven by the journal's effective supervisory policy.
+   * NOTIFICATION_ONLY and REVIEW_AFTER_PUBLICATION allow publishing straight away; APPROVAL_REQUIRED and
+   * RESTRICTED need a Super Admin approval of this exact resource that still matches its live content.
    */
   async assertApprovedForPublish(
     actor: RequestAdminContext,
@@ -704,54 +895,94 @@ export class SupervisoryService {
     resourceType: ReviewResourceType,
     resourceId: string,
     emergencyReason?: string | null,
-  ) {
-    if (!journalId) return;
-    if (!['VOLUME', 'ISSUE', 'ARTICLE'].includes(resourceType)) {
-      return;
+  ): Promise<void> {
+    if (!journalId) {
+      throw new ConflictException('Assign this record to a journal before publishing it.');
     }
+    await this.assertNotRestricted(actor, journalId, resourceType);
+    const { reviewMode } = await this.getEffectivePolicy(journalId, resourceType);
+    if (reviewMode === 'NOTIFICATION_ONLY' || reviewMode === 'REVIEW_AFTER_PUBLICATION') return;
 
-    // Check direct approval on this exact volume/issue/article
-    const approved = await this.prisma.reviewRequest.findFirst({
-      where: {
-        journalId,
-        resourceType,
-        resourceId,
-        status: 'APPROVED',
-      },
-      orderBy: { decidedAt: 'desc' },
-    });
+    const { approved, changedFields } = await this.hasCurrentApproval(journalId, resourceType, resourceId);
     if (approved) return;
 
-    // If Issue or Article, allow publishing when its parent Volume has been approved
-    if (resourceType === 'ISSUE') {
-      const iss = await this.prisma.issue.findUnique({ where: { id: resourceId }, select: { volumeId: true } });
-      if (iss?.volumeId) {
-        const volApproved = await this.prisma.reviewRequest.findFirst({
-          where: { journalId, resourceType: 'VOLUME', resourceId: iss.volumeId, status: 'APPROVED' },
-        });
-        if (volApproved) return;
-      }
-    } else if (resourceType === 'ARTICLE') {
-      const art = await this.prisma.article.findUnique({
-        where: { id: resourceId },
-        select: { volumeId: true, primaryIssue: { select: { volumeId: true } } },
+    const label = resourceType.toLowerCase().replace(/_/g, ' ');
+    const reason = (emergencyReason || '').trim();
+    if (actor.roles.includes('SUPER_ADMIN') && reason.length >= MIN_EMERGENCY_REASON_LENGTH) {
+      this.auditEmergency(actor, reason, `publish ${label} without approval`, {
+        type: resourceType.toLowerCase(),
+        id: resourceId,
       });
-      const volId = art?.volumeId || art?.primaryIssue?.volumeId;
-      if (volId) {
-        const volApproved = await this.prisma.reviewRequest.findFirst({
-          where: { journalId, resourceType: 'VOLUME', resourceId: volId, status: 'APPROVED' },
-        });
-        if (volApproved) return;
-      }
-    }
-
-    if (actor.roles.includes('SUPER_ADMIN') && emergencyReason && emergencyReason.trim().length >= 10) {
       return;
     }
 
     throw new ConflictException(
-      `Approval required before publishing this ${resourceType.toLowerCase()}. Please send it (or its volume) for Super Admin approval first.`,
+      changedFields.length > 0
+        ? `This ${label} changed after it was approved (${changedFields.join(', ')}). Send it for Super Admin approval again.`
+        : `Approval required before publishing this ${label}. Please send it for Super Admin approval first.`,
     );
+  }
+
+  /**
+   * Readies a volume, issue or article for a decision made while looking at its live content.
+   * The review always carries a snapshot of exactly that content, so an approval cannot cover anything else.
+   */
+  async preparePublicationReview(
+    actor: RequestAdminContext,
+    resourceType: 'VOLUME' | 'ISSUE' | 'ARTICLE',
+    resourceId: string,
+  ): Promise<string> {
+    const { journalId, title, snapshot } = await this.fetchResourceSnapshot(resourceType, resourceId);
+    const existing = await this.prisma.reviewRequest.findFirst({
+      where: { journalId, resourceType, resourceId, status: { notIn: ['REJECTED', ...INACTIVE_REVIEW_STATUSES] } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, currentVersion: true },
+    });
+    const changeSummary = 'Live content reviewed on the publication review screen.';
+
+    return this.prisma.$transaction(async (tx) => {
+      if (!existing) {
+        const created = await tx.reviewRequest.create({
+          data: {
+            referenceCode: makeReferenceCode(resourceType),
+            journalId,
+            resourceType,
+            resourceId,
+            resourceTitle: title,
+            submittedById: actor.id,
+            assignedSupervisorId: actor.id,
+            versions: {
+              create: {
+                versionNumber: 1,
+                snapshotJson: snapshot as Prisma.InputJsonValue,
+                changedFields: [],
+                changeSummary,
+                submittedById: actor.id,
+              },
+            },
+          },
+        });
+        return created.id;
+      }
+
+      const versionNumber = existing.currentVersion + 1;
+      const claimed = await tx.reviewRequest.updateMany({
+        where: { id: existing.id, currentVersion: existing.currentVersion },
+        data: { status: 'PENDING_REVIEW', currentVersion: versionNumber, resourceTitle: title },
+      });
+      if (claimed.count !== 1) throw new ConflictException(CONCURRENT_UPDATE_MESSAGE);
+      await tx.reviewRequestVersion.create({
+        data: {
+          reviewRequestId: existing.id,
+          versionNumber,
+          snapshotJson: snapshot as Prisma.InputJsonValue,
+          changedFields: [],
+          changeSummary,
+          submittedById: actor.id,
+        },
+      });
+      return existing.id;
+    });
   }
 
   /**
@@ -796,13 +1027,12 @@ export class SupervisoryService {
     };
 
     if (resourceId !== journal.id) {
-      try {
-        const fetched = await this.fetchResourceSnapshot(resourceType, resourceId, journal.id);
-        if (!title) title = fetched.title;
-        snapshot = fetched.snapshot;
-      } catch {
-        if (!title) title = `${journal.acronym} — ${resourceType.replace(/_/g, ' ')}`;
+      const fetched = await this.fetchResourceSnapshot(resourceType, resourceId, journal.id);
+      if (fetched.journalId !== journal.id) {
+        throw new BadRequestException('The selected resource belongs to a different journal.');
       }
+      if (!title) title = fetched.title;
+      snapshot = fetched.snapshot;
     } else if (!title) {
       title = `${journal.acronym} — ${resourceType === 'JOURNAL_PROFILE' ? 'General Quality / Journal Change' : resourceType.replace(/_/g, ' ')}`;
     }
@@ -821,7 +1051,7 @@ export class SupervisoryService {
               journalId: journal.id,
               resourceType,
               resourceId,
-              status: { in: ['DRAFT', 'SUBMITTED', 'PENDING_REVIEW', 'UNDER_REVIEW', 'CHANGES_REQUESTED', 'RESUBMITTED'] },
+              status: { in: OPEN_REVIEW_STATUSES },
             },
             orderBy: { updatedAt: 'desc' },
           })
@@ -957,13 +1187,6 @@ export class SupervisoryService {
     },
     ipAddress?: string | null,
   ) {
-    const canSubmit = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'JOURNAL_ADMIN'].includes(r),
-    );
-    if (!canSubmit) {
-      throw new ForbiddenException('Only the assigned Chief Editor or journal editor can submit changes.');
-    }
-
     const req = await this.prisma.reviewRequest.findUnique({
       where: { id: reviewId },
       include: {
@@ -972,7 +1195,10 @@ export class SupervisoryService {
       },
     });
     if (!req) throw new NotFoundException('Change request not found.');
-    assertJournalAccess(actor, req.journalId);
+    assertJournalScope(actor, req.journalId, JOURNAL_SCOPES.SUPERVISORY_SUBMIT);
+    if (req.status !== 'CHANGES_REQUESTED') {
+      throw new ConflictException('Changes can only be submitted while the publisher is waiting for them.');
+    }
 
     const summary = input.changeSummary.trim();
     if (summary.length < 3) {
@@ -1006,6 +1232,18 @@ export class SupervisoryService {
       : `Submitted Changes:\n${summary}`;
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.reviewRequest.updateMany({
+        where: { id: req.id, status: 'CHANGES_REQUESTED', currentVersion: req.currentVersion },
+        data: {
+          status: 'RESUBMITTED',
+          currentVersion: nextVersion,
+          submittedById: actor.id,
+          submittedAt: new Date(),
+          currentDecision: null,
+        },
+      });
+      if (claimed.count !== 1) throw new ConflictException(CONCURRENT_UPDATE_MESSAGE);
+
       await tx.reviewRequestVersion.create({
         data: {
           reviewRequestId: req.id,
@@ -1030,16 +1268,7 @@ export class SupervisoryService {
         },
       });
 
-      return tx.reviewRequest.update({
-        where: { id: req.id },
-        data: {
-          status: 'RESUBMITTED',
-          currentVersion: nextVersion,
-          submittedById: actor.id,
-          submittedAt: new Date(),
-          currentDecision: null,
-        },
-      });
+      return tx.reviewRequest.findUniqueOrThrow({ where: { id: req.id } });
     });
 
     await this.audit.log({
@@ -1119,8 +1348,14 @@ export class SupervisoryService {
     }
 
     // Hard REJECT converts cleanly into REQUEST_CHANGES ("Reject & Ask to Redo") so the Chief Editor always redoes it
-    const effectiveDecision: 'APPROVE' | 'REQUEST_CHANGES' | 'UNDER_REVIEW' | 'ESCALATE' =
+    const effectiveDecision: EffectiveDecision =
       input.decision === 'REJECT' ? 'REQUEST_CHANGES' : input.decision;
+
+    if (!DECISION_PRECONDITIONS[effectiveDecision].includes(req.status)) {
+      throw new ConflictException(
+        `This review is ${req.status.toLowerCase().replace(/_/g, ' ')}, so that decision no longer applies.`,
+      );
+    }
 
     if (
       effectiveDecision === 'REQUEST_CHANGES' &&
@@ -1131,7 +1366,7 @@ export class SupervisoryService {
       throw new BadRequestException('Please tell the Chief Editor what needs to be changed or redone.');
     }
 
-    const statusMap: Record<'APPROVE' | 'REQUEST_CHANGES' | 'UNDER_REVIEW' | 'ESCALATE', ReviewRequestStatus> = {
+    const statusMap: Record<EffectiveDecision, ReviewRequestStatus> = {
       APPROVE: 'APPROVED',
       REQUEST_CHANGES: 'CHANGES_REQUESTED',
       UNDER_REVIEW: 'UNDER_REVIEW',
@@ -1144,6 +1379,21 @@ export class SupervisoryService {
     const decisionNote = (input.reason || input.summary || '').trim() || null;
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.reviewRequest.updateMany({
+        where: { id: req.id, status: req.status, currentVersion: req.currentVersion },
+        data: {
+          status: nextStatus,
+          priority: nextPriority,
+          deadline: nextDeadline,
+          assignedSupervisorId: actor.id,
+          currentDecision: input.decision === 'REJECT' ? 'REJECT' : effectiveDecision,
+          decisionReason:
+            decisionNote || (effectiveDecision === 'APPROVE' ? 'Changes accepted by Super Admin.' : null),
+          decidedAt: ['APPROVE', 'REQUEST_CHANGES'].includes(effectiveDecision) ? new Date() : req.decidedAt,
+        },
+      });
+      if (claimed.count !== 1) throw new ConflictException(CONCURRENT_UPDATE_MESSAGE);
+
       await tx.reviewDecision.create({
         data: {
           reviewRequestId: req.id,
@@ -1192,19 +1442,7 @@ export class SupervisoryService {
         });
       }
 
-      return tx.reviewRequest.update({
-        where: { id: req.id },
-        data: {
-          status: nextStatus,
-          priority: nextPriority,
-          deadline: nextDeadline,
-          assignedSupervisorId: actor.id,
-          currentDecision: input.decision === 'REJECT' ? 'REJECT' : effectiveDecision,
-          decisionReason:
-            decisionNote || (effectiveDecision === 'APPROVE' ? 'Changes accepted by Super Admin.' : null),
-          decidedAt: ['APPROVE', 'REQUEST_CHANGES'].includes(effectiveDecision) ? new Date() : req.decidedAt,
-        },
-      });
+      return tx.reviewRequest.findUniqueOrThrow({ where: { id: req.id } });
     });
 
     await this.audit.log({
@@ -1238,7 +1476,7 @@ export class SupervisoryService {
             : `Asked for changes on ${req.resourceTitle} (${req.referenceCode})${decisionNote ? `: ${decisionNote}` : ''}`,
     });
 
-    const labelMap: Record<'APPROVE' | 'REQUEST_CHANGES' | 'UNDER_REVIEW' | 'ESCALATE', string> = {
+    const labelMap: Record<EffectiveDecision, string> = {
       APPROVE: 'Changes Accepted by Super Admin',
       REQUEST_CHANGES:
         input.decision === 'REJECT'
@@ -1267,6 +1505,33 @@ export class SupervisoryService {
     return updated;
   }
 
+  /** Ensures a comment's review request and parent belong to the journal it is posted on. */
+  private async assertCommentTargets(
+    input: { journalId: string; reviewRequestId?: string | null; parentId?: string | null },
+    isSuper: boolean,
+  ): Promise<{ visibility: MessageVisibility } | null> {
+    if (input.reviewRequestId) {
+      const review = await this.prisma.reviewRequest.findFirst({
+        where: { id: input.reviewRequestId, journalId: input.journalId },
+        select: { id: true },
+      });
+      if (!review) throw new BadRequestException('That review request does not belong to this journal.');
+    }
+    if (!input.parentId) return null;
+
+    const parent = await this.prisma.reviewComment.findFirst({
+      where: {
+        id: input.parentId,
+        journalId: input.journalId,
+        reviewRequestId: input.reviewRequestId ?? null,
+        ...(isSuper ? {} : { visibility: { not: 'INTERNAL_SUPER_ADMIN' as const } }),
+      },
+      select: { visibility: true },
+    });
+    if (!parent) throw new BadRequestException('The message you are replying to is not in this conversation.');
+    return parent;
+  }
+
   /**
    * Confidentiality boundary: INTERNAL_SUPER_ADMIN comments are NEVER visible to non-Super-Admins.
    */
@@ -1282,18 +1547,24 @@ export class SupervisoryService {
     },
   ) {
     const isSuper = actor.roles.includes('SUPER_ADMIN');
-    const finalVisibility: MessageVisibility = isSuper
+    const parent = await this.assertCommentTargets(input, isSuper);
+    const requestedVisibility: MessageVisibility = isSuper
       ? input.visibility ?? 'EDITOR_VISIBLE'
       : input.visibility === 'GENERAL_JOURNAL'
         ? 'GENERAL_JOURNAL'
         : 'EDITOR_VISIBLE';
+    // A reply can never be more visible than the internal note it answers.
+    const finalVisibility: MessageVisibility =
+      parent?.visibility === 'INTERNAL_SUPER_ADMIN' ? 'INTERNAL_SUPER_ADMIN' : requestedVisibility;
 
     const comment = await this.prisma.reviewComment.create({
       data: {
         journalId: input.journalId,
         reviewRequestId: input.reviewRequestId ?? null,
         authorId: actor.id,
-        authorRole: actor.roles[0] || 'USER',
+        authorRole: isSuper
+          ? 'SUPER_ADMIN'
+          : getJournalRoles(actor, input.journalId)[0] ?? actor.roles[0] ?? 'USER',
         parentId: input.parentId ?? null,
         visibility: finalVisibility,
         fieldPath: input.fieldPath?.trim() || null,

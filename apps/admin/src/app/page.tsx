@@ -13,8 +13,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
+import { useAuth } from '@/components/AuthContext';
 import { useJournal } from '@/components/JournalContext';
-import { apiRequest, ApiError, WEBSITE_URL } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, WEBSITE_URL } from '@/lib/api';
+import { isPathAllowedForRoles } from '@/lib/role-routing';
 
 interface PublisherOverview {
   totalJournals: number;
@@ -36,16 +38,32 @@ interface PublisherOverview {
   }>;
 }
 
+const SHORTCUTS = [
+  { label: 'Main Site Policies', href: '/pages' },
+  { label: 'Blogs & News', href: '/blogs' },
+  { label: 'Publisher Announcements', href: '/announcements' },
+  { label: 'Media Library', href: '/media' },
+  { label: 'Branding & Settings', href: '/publisher-settings' },
+  { label: 'Supervisory Review Center', href: '/platform-admin/reviews' },
+];
+
 export default function AdminOverviewPage() {
+  const { user } = useAuth();
+  const shortcuts = SHORTCUTS.filter((shortcut) => isPathAllowedForRoles(shortcut.href, user?.roles ?? []));
   const { selectedJournal, selectedJournalId } = useJournal();
   const [data, setData] = useState<PublisherOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const qs = selectedJournalId ? `?journalId=${encodeURIComponent(selectedJournalId)}` : '';
-    apiRequest<PublisherOverview>(`/admin/publisher/overview${qs}`)
+    const controller = new AbortController();
+    apiRequest<PublisherOverview>(`/admin/publisher/overview${qs}`, { signal: controller.signal })
       .then(setData)
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Failed to load overview'));
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+        setError(err instanceof ApiError ? err.message : 'Failed to load overview');
+      });
+    return () => controller.abort();
   }, [selectedJournalId]);
 
   const cards = [
@@ -116,24 +134,11 @@ export default function AdminOverviewPage() {
           Main Website CMS &amp; Supervision Shortcuts
         </h2>
         <div className="mt-4 flex flex-wrap gap-2.5 text-xs font-semibold">
-          <Link href="/pages" className="rounded bg-navy-900 px-3.5 py-2 text-white hover:bg-navy-800">
-            Main Site Policies
-          </Link>
-          <Link href="/blogs" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Blogs &amp; News
-          </Link>
-          <Link href="/announcements" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Publisher Announcements
-          </Link>
-          <Link href="/media" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Media Library
-          </Link>
-          <Link href="/publisher-settings" className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
-            Branding &amp; Settings
-          </Link>
-          <Link href="/platform-admin/reviews" className="rounded border border-gold-500 bg-amber-50 px-3.5 py-2 text-navy-900 hover:bg-amber-100">
-            Supervisory Review Center
-          </Link>
+          {shortcuts.map((shortcut) => (
+            <Link key={shortcut.href} href={shortcut.href} className="rounded border border-slate-300 px-3.5 py-2 text-navy-900 hover:bg-slate-50">
+              {shortcut.label}
+            </Link>
+          ))}
         </div>
       </section>
 

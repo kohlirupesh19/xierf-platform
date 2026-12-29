@@ -6,6 +6,7 @@ import { ArrowLeft, KeyRound, Mail, RefreshCw, ShieldCheck, Smartphone } from 'l
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { resolveAuthorizedRedirect } from '@/lib/role-routing';
+import { toSafeInternalPath } from '@/lib/safe-path';
 import { OtpInput } from '@/components/OtpInput';
 
 interface ChallengeState {
@@ -109,12 +110,7 @@ export default function VerifyOtpPage() {
           sessionStorage.removeItem('xierf_post_login_redirect');
           sessionStorage.removeItem('xierf_login_origin');
         }
-        const target = me
-          ? resolveAuthorizedRedirect(me.roles, saved)
-          : saved && saved.startsWith('/')
-            ? saved
-            : '/';
-        router.replace(target);
+        router.replace(me ? resolveAuthorizedRedirect(me.roles, saved) : toSafeInternalPath(saved) ?? '/');
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Verification failed.');
         setCode('');
@@ -193,10 +189,7 @@ export default function VerifyOtpPage() {
     await apiRequest('/auth/challenge/cancel', { method: 'POST' }).catch(() => undefined);
     let origin = '/login';
     if (typeof window !== 'undefined') {
-      const savedOrigin = sessionStorage.getItem('xierf_login_origin');
-      if (savedOrigin && savedOrigin.startsWith('/') && !savedOrigin.startsWith('//')) {
-        origin = savedOrigin;
-      }
+      origin = toSafeInternalPath(sessionStorage.getItem('xierf_login_origin')) ?? origin;
       sessionStorage.removeItem('xierf_login_origin');
       sessionStorage.removeItem('xierf_post_login_redirect');
     }

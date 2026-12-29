@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { MANUSCRIPT_STATUS_LABELS, type ManuscriptStatus } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
+import { ManuscriptPdfField, type UploadedManuscript } from '@/components/ManuscriptPdfField';
 import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
 
 interface JournalOpt {
@@ -35,6 +36,8 @@ export default function AuthorWorkspacePage() {
   const [articleType, setArticleType] = useState('ORIGINAL_RESEARCH');
   const [coverLetter, setCoverLetter] = useState('');
   const [coi, setCoi] = useState('');
+  const [pdf, setPdf] = useState<UploadedManuscript | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -45,12 +48,12 @@ export default function AuthorWorkspacePage() {
         apiRequest<{ data: MyManuscript[] }>('/editorial/manuscripts?scope=mine'),
       ]);
       setJournals(jr.data);
-      if (!journalId && jr.data[0]) setJournalId(jr.data[0].id);
+      setJournalId((current) => current || (jr.data[0]?.id ?? ''));
       setItems(ms.data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load author workspace.');
     }
-  }, [journalId]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -59,6 +62,12 @@ export default function AuthorWorkspacePage() {
   async function submitManuscript(submitImmediately: boolean) {
     setError(null);
     setNotice(null);
+    // The file cannot be added to a saved draft later, so drafts need it as well.
+    if (!pdf) {
+      setError('Please add your manuscript PDF first.');
+      return;
+    }
+    setSubmitting(true);
     try {
       const res = await apiRequest<{ id: string; manuscriptNumber: string }>(
         '/editorial/manuscripts',
@@ -72,6 +81,7 @@ export default function AuthorWorkspacePage() {
             articleType,
             coverLetter: coverLetter || undefined,
             conflictDeclaration: coi || undefined,
+            mediaFileId: pdf.id,
             submitImmediately,
           }),
         },
@@ -86,10 +96,13 @@ export default function AuthorWorkspacePage() {
       setKeywords('');
       setCoverLetter('');
       setCoi('');
+      setPdf(null);
       setFormOpen(false);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Submission failed.');
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -155,9 +168,10 @@ export default function AuthorWorkspacePage() {
               <textarea rows={3} value={coi} onChange={(e) => setCoi(e.target.value)} className="mt-1 w-full rounded border border-slate-300 p-2 text-sm" />
             </div>
           </div>
+          <ManuscriptPdfField label="Manuscript PDF *" value={pdf} onChange={setPdf} />
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => void submitManuscript(false)} className="rounded border border-border-hairline px-4 py-2 text-xs font-semibold">Save Draft</button>
-            <button type="button" onClick={() => void submitManuscript(true)} className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white">Submit Manuscript</button>
+            <button type="button" disabled={submitting} onClick={() => void submitManuscript(false)} className="disabled:opacity-60 rounded border border-border-hairline px-4 py-2 text-xs font-semibold">Save Draft</button>
+            <button type="button" disabled={submitting} onClick={() => void submitManuscript(true)} className="disabled:opacity-60 rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white">Submit Manuscript</button>
           </div>
         </div>
       )}

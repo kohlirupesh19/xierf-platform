@@ -8,7 +8,7 @@ import { useAuth } from '@/components/AuthContext';
 import { useJournal } from '@/components/JournalContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError } from '@/lib/api';
 
 interface JournalOption {
   id: string;
@@ -38,6 +38,7 @@ export default function VolumesPage() {
       !user.roles.some((r) => ['CHIEF_EDITOR', 'EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r)),
   );
   const { selectedJournalId } = useJournal();
+  const reviewBase = isSuperOnly ? '/platform-admin/reviews' : '/editorial/reviews';
   const [journals, setJournals] = useState<JournalOption[]>([]);
   const [filterJournalId, setFilterJournalId] = useState('');
   const [volumes, setVolumes] = useState<VolumeItem[]>([]);
@@ -57,23 +58,24 @@ export default function VolumesPage() {
 
   const [deleteTarget, setDeleteTarget] = useState<VolumeItem | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const qs = filterJournalId ? `?journalId=${encodeURIComponent(filterJournalId)}` : '';
       const [volRes, jRes] = await Promise.all([
-        apiRequest<{ data: VolumeItem[] }>(`/admin/volumes${qs}`),
-        apiRequest<{ data: JournalOption[] }>('/admin/journals'),
+        apiRequest<{ data: VolumeItem[] }>(`/admin/volumes${qs}`, { signal }),
+        apiRequest<{ data: JournalOption[] }>('/admin/journals', { signal }),
       ]);
       setVolumes(volRes.data);
       setJournals(jRes.data);
-      if (!journalId && jRes.data[0]) setJournalId(jRes.data[0].id);
+      setJournalId((current) => current || (jRes.data[0]?.id ?? ''));
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load volumes');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [filterJournalId, journalId]);
+  }, [filterJournalId]);
 
   useEffect(() => {
     setFilterJournalId(selectedJournalId || '');
@@ -81,7 +83,9 @@ export default function VolumesPage() {
   }, [selectedJournalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   function openCreate() {
@@ -251,14 +255,15 @@ export default function VolumesPage() {
               <label className="block text-xs font-semibold">Volume Title (optional)</label>
               <input value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" />
             </div>
-            <div>
+            {/* New volumes always start as drafts; the publisher approves them before they can go live. */}
+            {editing && <div>
               <label className="block text-xs font-semibold">Status</label>
               <select value={status} onChange={(e) => setStatus(e.target.value as 'DRAFT' | 'ACTIVE' | 'ARCHIVED')} className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm">
                 <option value="DRAFT">Draft</option>
                 <option value="ACTIVE">Active</option>
                 <option value="ARCHIVED">Archived</option>
               </select>
-            </div>
+            </div>}
             <div className="sm:col-span-4">
               <label className="block text-xs font-semibold">Description (optional)</label>
               <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" />
@@ -310,7 +315,7 @@ export default function VolumesPage() {
                   <td className="px-4 py-3">
                     <StatusBadge status={v.status} />
                     {v.supervisoryReview && (
-                      <Link href={`/platform-admin/reviews/${v.supervisoryReview.id}`} className="mt-1 block text-[10px] font-bold text-gold-700 hover:underline">
+                      <Link href={`${reviewBase}/${v.supervisoryReview.id}`} className="mt-1 block text-[10px] font-bold text-gold-700 hover:underline">
                         Review: {v.supervisoryReview.status.replace(/_/g, ' ')}
                       </Link>
                     )}
@@ -320,7 +325,7 @@ export default function VolumesPage() {
                     <div className="inline-flex items-center gap-1.5">
                       {isSuperOnly ? (
                         v.supervisoryReview ? (
-                          <Link href={`/platform-admin/reviews/${v.supervisoryReview.id}`} className="rounded bg-navy-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-navy-800">
+                          <Link href={`${reviewBase}/${v.supervisoryReview.id}`} className="rounded bg-navy-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-navy-800">
                             Review
                           </Link>
                         ) : (

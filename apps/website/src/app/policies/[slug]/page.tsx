@@ -6,7 +6,6 @@ import {
   getJournalSettings,
   getMainWebsitePolicy,
   listMainWebsitePolicies,
-  listPublishedPages,
 } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { PolicyLayout } from '@/components/PolicyLayout';
@@ -33,9 +32,8 @@ export default async function MainSitePolicyDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [settings, pages, allPolicies, policy] = await Promise.all([
+  const [settings, allPolicies, policy] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
     listMainWebsitePolicies(),
     getMainWebsitePolicy(slug),
   ]);
@@ -54,7 +52,7 @@ export default async function MainSitePolicyDetailPage({
         { label: policy.title, href: `/policies/${policy.slug}` },
       ]}
       settings={settings}
-      pages={pages}
+      pages={allPolicies}
     >
       <div className="space-y-8">
         <article className="rounded-[12px] border border-[#E5E5E5] bg-white p-6 md:p-8">

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Latest Articles',
-  description: 'Recently published open-access scholarly articles in IJFMA.',
+  description: 'Recently published open-access scholarly articles from XIERF journals.',
 };
 
 export default async function ArticlesPage({
@@ -49,7 +49,7 @@ export default async function ArticlesPage({
               Latest Published Articles
             </h1>
             <p className="mt-2 font-body text-base text-ink-muted">
-              Peer-reviewed open-access research published in IJFMA.
+              Peer-reviewed open-access research published in XIERF journals.
             </p>
           </div>
           <Link

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Archive, Search } from 'lucide-react';
 import { formatDate, getJournalSettings, listPublishedIssues } from '@/lib/api';
+import { publicationIdentity } from '@/lib/publication-identity';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { IssueCover } from '@/components/IssueCover';
 
@@ -8,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Issue Archives',
-  description: 'Searchable archive of published volumes and issues of IJFMA.',
+  description: 'Searchable archive of published volumes and issues across XIERF journals.',
 };
 
 export default async function ArchivesPage({
@@ -191,9 +192,9 @@ export default async function ArchivesPage({
                           volumeNumber={issue.volumeNumber}
                           issueNumber={issue.issueNumber}
                           publicationYear={issue.publicationYear}
-                          journalName={settings.journalName}
-                          journalAbbreviation={settings.journalAbbreviation}
-                          issnOnline={settings.issnOnline}
+                          journalName={publicationIdentity(issue.journal, settings).name}
+                          journalAbbreviation={publicationIdentity(issue.journal, settings).abbreviation}
+                          issnOnline={publicationIdentity(issue.journal, settings).issnOnline}
                           isSpecialIssue={issue.isSpecialIssue}
                           className="max-w-[230px]"
                         />

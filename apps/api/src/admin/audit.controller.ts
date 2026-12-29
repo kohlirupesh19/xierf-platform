@@ -1,6 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { PERMISSIONS } from '@ijfma/shared-types';
 import { RequirePermissions } from '../common/decorators';
+import { parsePage } from '../common/query';
 import { PrismaService } from '../prisma/prisma.module';
 
 @Controller('admin/audit-logs')
@@ -17,8 +18,7 @@ export class AuditController {
     @Query('page') pageStr?: string,
     @Query('limit') limitStr?: string,
   ) {
-    const page = Math.max(1, Number(pageStr) || 1);
-    const limit = Math.min(100, Math.max(1, Number(limitStr) || 30));
+    const { page, limit, skip } = parsePage(pageStr, limitStr, { defaultLimit: 30, maxLimit: 100 });
     const where: Record<string, unknown> = {};
 
     if (action && action.trim()) {
@@ -39,7 +39,7 @@ export class AuditController {
       this.prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
       }),
     ]);

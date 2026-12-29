@@ -10,18 +10,24 @@ import {
   HttpStatus,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
   Req,
   Res,
+  StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
-import type { ManuscriptStatus, ReviewRecommendation } from '@prisma/client';
+import { Prisma, type ManuscriptStatus, type ReviewRecommendation } from '@prisma/client';
 import { z } from 'zod';
 import { PERMISSIONS } from '@ijfma/shared-types';
-import { createInvitationSchema } from '@ijfma/validation';
+import { createInvitationSchema, editorialDelegationsOverrideSchema } from '@ijfma/validation';
 import {
   CurrentAdmin,
   RequirePermissions,
@@ -34,15 +40,42 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { MailerService } from '../mailer/mailer.module';
 import { StorageService } from '../storage/storage.module';
-import { assertJournalAccess } from '../auth/guards';
+import { hasJournalRole, hasJournalTask } from '../auth/guards';
+import { streamStoredFile } from '../storage/file-response';
+import { SupervisoryService } from '../supervisory/supervisory.service';
 import {
+  CONFLICT_OF_INTEREST_MESSAGE,
+  EDITORIAL_STAFF_ROLES,
+  ManuscriptAccessService,
+  REVIEWER_READABLE_STATUSES,
+  changeManuscriptStatus,
+  completeReviewRoundIfReady,
+  editorialLevelOnJournal,
+  effectiveRolesOnJournal,
+  isManuscriptAuthor,
+  workflowRolesFor,
+} from './manuscript-access.service';
+import {
+  REVIEWER_INVITABLE_STATUSES,
+  REVIEW_OPEN_STATUSES,
   anonymizeManuscriptForReviewer,
+  canIssueDecision,
   canTransitionManuscript,
-  hasEditorialStaffRole,
   isGlobalAdmin,
-  resolveEditorialDelegations,
-  type EditorialDelegations,
+  resolveReviewModel,
+  statusAfterReviewerInvited,
 } from './workflow';
+
+const MAX_MANUSCRIPT_BYTES = 25 * 1024 * 1024;
+const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const CHIEF_INVITABLE_ROLES = ['MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD', 'REVIEWER'];
+const CLOSED_STATUSES: ManuscriptStatus[] = ['DRAFT', 'ACCEPTED', 'REJECTED', 'WITHDRAWN', 'PRODUCTION'];
+
+/** Keeps reviewers discoverable across journals without handing out their addresses. */
+function maskEmail(email: string): string {
+  const [local = '', domain = ''] = email.split('@');
+  return `${local.slice(0, 1)}***@${domain}`;
+}
 
 const createManuscriptSchema = z.object({
   journalId: z.string().uuid(),
@@ -150,7 +183,7 @@ const updateBoardMemberSchema = z.object({
   expertise: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
   appointmentStart: z.string().optional().nullable(),
   appointmentEnd: z.string().optional().nullable(),
-  permissionsOverride: z.record(z.string(), z.boolean()).optional().nullable(),
+  permissionsOverride: editorialDelegationsOverrideSchema.optional().nullable(),
 });
 
 const operationalJournalProfileSchema = z.object({
@@ -181,6 +214,7 @@ export class InvitationsController {
     private readonly config: ConfigService,
     private readonly audit: AuditService,
     private readonly mailer: MailerService,
+    private readonly supervisory: SupervisoryService,
   ) {}
 
   @Get('invitations')
@@ -188,16 +222,20 @@ export class InvitationsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Query('journalId') journalId?: string,
   ) {
-    if (!isGlobalAdmin(actor.roles) && !actor.roles.includes('CHIEF_EDITOR')) {
+    const chiefJournalIds = Object.keys(actor.journalRoles ?? {}).filter((id) =>
+      hasJournalRole(actor, id, ['CHIEF_EDITOR']),
+    );
+    const allowed = journalId
+      ? hasJournalRole(actor, journalId, ['CHIEF_EDITOR'])
+      : isGlobalAdmin(actor.roles) || chiefJournalIds.length > 0;
+    if (!allowed) {
       throw new ForbiddenException('Insufficient permissions to view invitations.');
     }
-    const where: Record<string, unknown> = {};
-    if (journalId) {
-      assertJournalAccess(actor, journalId);
-      where.journalId = journalId;
-    } else if (!isGlobalAdmin(actor.roles)) {
-      where.journalId = { in: actor.assignedJournalIds ?? [] };
-    }
+    const where: Prisma.UserInvitationWhereInput = journalId
+      ? { journalId }
+      : isGlobalAdmin(actor.roles)
+        ? {}
+        : { journalId: { in: chiefJournalIds } };
 
     const list = await this.prisma.userInvitation.findMany({
       where,
@@ -239,20 +277,18 @@ export class InvitationsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const global = isGlobalAdmin(actor.roles);
-    const isChief = actor.roles.includes('CHIEF_EDITOR');
-
-    if (!global && !isChief) {
-      throw new ForbiddenException('Only Super Admin or Chief Editor may invite editorial staff.');
-    }
-    if (!global) {
+    if (!isGlobalAdmin(actor.roles)) {
       if (!body.journalId) {
         throw new BadRequestException('Journal ID is required for journal-level invitations.');
       }
-      assertJournalAccess(actor, body.journalId);
-      if (['PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'CHIEF_EDITOR'].includes(body.roleName)) {
-        throw new ForbiddenException('Only a Super Administrator may assign Chief Editor or Admin roles.');
+      if (!hasJournalRole(actor, body.journalId, ['CHIEF_EDITOR'])) {
+        throw new ForbiddenException('Only Super Admin or the Chief Editor of this journal may invite editorial staff.');
       }
+      if (!CHIEF_INVITABLE_ROLES.includes(body.roleName)) {
+        throw new ForbiddenException('Chief Editors may invite managing editors, editors, board members, and reviewers only.');
+      }
+    } else if (body.roleName === 'PUBLISHER_ADMIN' && !actor.roles.includes('SUPER_ADMIN')) {
+      throw new ForbiddenException('Only a Super Administrator may invite a Publisher Administrator.');
     }
 
     let journal: { id: string; name: string; acronym: string } | null = null;
@@ -341,15 +377,16 @@ export class InvitationsController {
 
   @Delete('invitations/:id')
   async revokeInvitation(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
     const inv = await this.prisma.userInvitation.findUnique({ where: { id } });
     if (!inv || inv.revokedAt || inv.acceptedAt) throw new NotFoundException('Pending invitation not found.');
     if (!isGlobalAdmin(actor.roles)) {
-      if (!inv.journalId) throw new ForbiddenException('Insufficient permissions.');
-      assertJournalAccess(actor, inv.journalId);
+      if (!inv.journalId || !hasJournalRole(actor, inv.journalId, ['CHIEF_EDITOR'])) {
+        throw new ForbiddenException('Only the Chief Editor of this journal may revoke its invitations.');
+      }
     }
 
     await this.prisma.userInvitation.update({
@@ -372,13 +409,12 @@ export class InvitationsController {
 
   @Get('journals/:journalId/team')
   async getJournalTeam(
-    @Param('journalId') journalId: string,
+    @Param('journalId', ParseUUIDPipe) journalId: string,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    if (!hasEditorialStaffRole(actor.roles)) {
+    if (!hasJournalRole(actor, journalId, EDITORIAL_STAFF_ROLES)) {
       throw new ForbiddenException('Editorial staff access required.');
     }
-    assertJournalAccess(actor, journalId);
 
     const rows = await this.prisma.userJournalAssignment.findMany({
       where: { journalId },
@@ -427,8 +463,8 @@ export class InvitationsController {
 
   @Patch('journals/:journalId/members/:userId')
   async updateJournalMember(
-    @Param('journalId') journalId: string,
-    @Param('userId') userId: string,
+    @Param('journalId', ParseUUIDPipe) journalId: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
     @Body(new ZodValidationPipe(updateBoardMemberSchema))
     body: {
       isActive?: boolean;
@@ -442,7 +478,7 @@ export class InvitationsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!isGlobalAdmin(actor.roles) && !actor.roles.includes('CHIEF_EDITOR')) {
+    if (!hasJournalRole(actor, journalId, ['CHIEF_EDITOR'])) {
       throw new ForbiddenException('Only Super Admin or Chief Editor may configure journal team permissions.');
     }
     if (
@@ -453,7 +489,14 @@ export class InvitationsController {
         'Only Super Administrators can suspend, reactivate, or end a team member term.',
       );
     }
-    assertJournalAccess(actor, journalId);
+    const target = await this.prisma.userJournalAssignment.findUnique({
+      where: { userId_journalId: { userId, journalId } },
+      select: { role: { select: { name: true } } },
+    });
+    if (!target) throw new NotFoundException('Team member not found on this journal.');
+    if (!isGlobalAdmin(actor.roles) && ['CHIEF_EDITOR', 'JOURNAL_ADMIN'].includes(target.role?.name ?? '')) {
+      throw new ForbiddenException('Only Super Administrators may change a Chief Editor or Journal Admin.');
+    }
 
     const updated = await this.prisma.userJournalAssignment.update({
       where: { userId_journalId: { userId, journalId } },
@@ -471,7 +514,7 @@ export class InvitationsController {
           ? { appointmentEnd: body.appointmentEnd ? new Date(body.appointmentEnd) : null }
           : {}),
         ...(body.permissionsOverride !== undefined
-          ? { permissionsOverride: body.permissionsOverride ?? undefined }
+          ? { permissionsOverride: body.permissionsOverride ?? Prisma.DbNull }
           : {}),
       },
     });
@@ -490,26 +533,23 @@ export class InvitationsController {
     return { updated: true };
   }
 
+  private assertProfileAccess(actor: RequestAdminContext, journalId: string): void {
+    if (
+      !hasJournalRole(actor, journalId, ['CHIEF_EDITOR']) &&
+      !hasJournalTask(actor, journalId, ['JOURNAL_INFO'])
+    ) {
+      throw new ForbiddenException(
+        'Only Chief Editor, Super Admin, or an assignee with a Journal Info task may use this profile.',
+      );
+    }
+  }
+
   @Get('journals/:journalId/operational-profile')
   async getOperationalProfile(
-    @Param('journalId') journalId: string,
+    @Param('journalId', ParseUUIDPipe) journalId: string,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    assertJournalAccess(actor, journalId);
-    if (!isGlobalAdmin(actor.roles) && !actor.roles.includes('CHIEF_EDITOR')) {
-      const hasTask = await this.prisma.editorialTask.findFirst({
-        where: {
-          journalId,
-          assignedToId: actor.id,
-          taskType: 'JOURNAL_INFO',
-          status: { in: ['TODO', 'IN_PROGRESS'] },
-        },
-        select: { id: true },
-      });
-      if (!hasTask) {
-        throw new ForbiddenException('Only Chief Editor, Super Admin, or an assignee with a Journal Info task may access this profile.');
-      }
-    }
+    this.assertProfileAccess(actor, journalId);
     const j = await this.prisma.journal.findFirst({
       where: { id: journalId, deletedAt: null },
       select: {
@@ -537,27 +577,14 @@ export class InvitationsController {
 
   @Patch('journals/:journalId/operational-profile')
   async updateOperationalProfile(
-    @Param('journalId') journalId: string,
+    @Param('journalId', ParseUUIDPipe) journalId: string,
     @Body(new ZodValidationPipe(operationalJournalProfileSchema))
     body: z.infer<typeof operationalJournalProfileSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalAccess(actor, journalId);
-    if (!isGlobalAdmin(actor.roles) && !actor.roles.includes('CHIEF_EDITOR')) {
-      const hasTask = await this.prisma.editorialTask.findFirst({
-        where: {
-          journalId,
-          assignedToId: actor.id,
-          taskType: 'JOURNAL_INFO',
-          status: { in: ['TODO', 'IN_PROGRESS'] },
-        },
-        select: { id: true },
-      });
-      if (!hasTask) {
-        throw new ForbiddenException('Only Chief Editor, Super Admin, or an assignee with a Journal Info task may edit this profile.');
-      }
-    }
+    this.assertProfileAccess(actor, journalId);
+    await this.supervisory.assertNotRestricted(actor, journalId, 'JOURNAL_PROFILE');
     const updated = await this.prisma.journal.update({
       where: { id: journalId },
       data: body,
@@ -589,39 +616,32 @@ export class ManuscriptsController {
     private readonly audit: AuditService,
     private readonly mailer: MailerService,
     private readonly storage: StorageService,
+    private readonly access: ManuscriptAccessService,
   ) {}
 
-  private async nextManuscriptNumber(acronym: string): Promise<string> {
-    const year = new Date().getFullYear();
-    const prefix = `${acronym.toUpperCase()}-${year}-`;
-    const count = await this.prisma.manuscript.count({
-      where: { manuscriptNumber: { startsWith: prefix } },
-    });
-    return `${prefix}${String(count + 1).padStart(4, '0')}`;
+  /** Runs inside the creating transaction; the advisory lock serialises numbering per journal and year. */
+  private async nextManuscriptNumber(tx: Prisma.TransactionClient, acronym: string): Promise<string> {
+    const prefix = `${acronym.toUpperCase()}-${new Date().getUTCFullYear()}-`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
+    const rows = await tx.$queryRaw<Array<{ last: number | null }>>`
+      SELECT MAX(CAST(SUBSTRING(manuscript_number FROM CHAR_LENGTH(${prefix}) + 1) AS INTEGER)) AS last
+      FROM manuscripts
+      WHERE starts_with(manuscript_number, ${prefix})
+        AND SUBSTRING(manuscript_number FROM CHAR_LENGTH(${prefix}) + 1) ~ '^[0-9]{1,9}$'
+    `;
+    return `${prefix}${String((rows[0]?.last ?? 0) + 1).padStart(4, '0')}`;
   }
 
-  private assertCanReadManuscript(
-    actor: RequestAdminContext,
-    m: { journalId: string; authorId: string; assignedEditorId: string | null },
-  ): 'GLOBAL' | 'CHIEF' | 'EDITOR' | 'BOARD' | 'AUTHOR' {
-    if (isGlobalAdmin(actor.roles)) return 'GLOBAL';
-    if (actor.roles.includes('CHIEF_EDITOR') && (actor.assignedJournalIds ?? []).includes(m.journalId)) {
-      return 'CHIEF';
+  private async assertJournalAcceptsSubmissions(journalId: string) {
+    const journal = await this.prisma.journal.findFirst({
+      where: { id: journalId, deletedAt: null },
+      select: { id: true, name: true, acronym: true, peerReviewModel: true, status: true, submissionsEnabled: true },
+    });
+    if (!journal) throw new NotFoundException('Selected journal was not found.');
+    if (journal.status !== 'ACTIVE' || !journal.submissionsEnabled) {
+      throw new BadRequestException('This journal is not accepting submissions at the moment.');
     }
-    if (
-      actor.roles.some((r) => ['EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r)) &&
-      (actor.assignedJournalIds ?? []).includes(m.journalId)
-    ) {
-      return 'EDITOR';
-    }
-    if (
-      actor.roles.includes('EDITORIAL_BOARD') &&
-      (actor.assignedJournalIds ?? []).includes(m.journalId)
-    ) {
-      return 'BOARD';
-    }
-    if (m.authorId === actor.id) return 'AUTHOR';
-    throw new ForbiddenException('You are not authorized to view this manuscript.');
+    return journal;
   }
 
   @Get()
@@ -632,65 +652,25 @@ export class ManuscriptsController {
     @Query('status') status?: string,
     @Query('q') q?: string,
   ) {
-    // Reviewers are strictly blocked from browsing the manuscript list!
-    if (
-      scope !== 'mine' &&
-      !hasEditorialStaffRole(actor.roles)
-    ) {
-      throw new ForbiddenException('Reviewers cannot browse journal manuscripts. Use Assigned Reviews instead.');
+    // Authorization and search are separate AND clauses, so a search can never widen what is visible.
+    const authorization: Prisma.ManuscriptWhereInput =
+      scope === 'mine' ? { authorId: actor.id } : await this.access.listFilter(actor, journalId);
+    const filters: Prisma.ManuscriptWhereInput[] = [authorization];
+    if (status) {
+      const parsed = transitionSchema.shape.toStatus.safeParse(status);
+      if (!parsed.success) throw new BadRequestException('Unknown manuscript status.');
+      filters.push({ status: parsed.data });
     }
-
-    const where: Record<string, unknown> = {};
-    if (scope === 'mine') {
-      where.authorId = actor.id;
-    } else if (isGlobalAdmin(actor.roles)) {
-      if (journalId) where.journalId = journalId;
-    } else {
-      const assigned = actor.assignedJournalIds ?? [];
-      if (journalId) {
-        if (!assigned.includes(journalId)) {
-          throw new ForbiddenException('You are not assigned to this journal.');
-        }
-        where.journalId = journalId;
-      } else {
-        where.journalId = { in: assigned };
-      }
-
-      // Level 3 strict delegation: Editorial Board members see ONLY assigned manuscripts unless granted canViewAllManuscripts!
-      const isChiefOrEditor = actor.roles.some((r) =>
-        ['CHIEF_EDITOR', 'EDITOR', 'MANAGING_EDITOR', 'JOURNAL_ADMIN'].includes(r),
-      );
-      if (!isChiefOrEditor && actor.roles.includes('EDITORIAL_BOARD')) {
-        const memberships = await this.prisma.userJournalAssignment.findMany({
-          where: { userId: actor.id, isActive: true, journalId: { in: assigned } },
-          select: { journalId: true, permissionsOverride: true },
-        });
-        const fullViewJournalIds = memberships
-          .filter((mem) =>
-            resolveEditorialDelegations(
-              actor.roles,
-              mem.permissionsOverride as Record<string, unknown> | null,
-            ).canViewAllManuscripts,
-          )
-          .map((mem) => mem.journalId);
-        if (journalId && !fullViewJournalIds.includes(journalId)) {
-          where.assignedEditorId = actor.id;
-        } else if (!journalId) {
-          where.OR = [
-            { assignedEditorId: actor.id },
-            ...(fullViewJournalIds.length > 0 ? [{ journalId: { in: fullViewJournalIds } }] : []),
-          ];
-        }
-      }
+    if (q?.trim()) {
+      const term = q.trim().slice(0, 200);
+      filters.push({
+        OR: [
+          { title: { contains: term, mode: 'insensitive' } },
+          { manuscriptNumber: { contains: term, mode: 'insensitive' } },
+        ],
+      });
     }
-
-    if (status) where.status = status;
-    if (q && q.trim()) {
-      where.OR = [
-        { title: { contains: q.trim(), mode: 'insensitive' } },
-        { manuscriptNumber: { contains: q.trim(), mode: 'insensitive' } },
-      ];
-    }
+    const where: Prisma.ManuscriptWhereInput = { AND: filters };
 
     const list = await this.prisma.manuscript.findMany({
       where,
@@ -705,24 +685,68 @@ export class ManuscriptsController {
     });
 
     return {
-      data: list.map((m) => ({
-        id: m.id,
-        manuscriptNumber: m.manuscriptNumber,
-        journal: m.journal,
-        title: m.title,
-        articleType: m.articleType,
-        subjectArea: m.subjectArea,
-        status: m.status,
-        reviewModel: m.reviewModel,
-        currentVersion: m.currentVersion,
-        author: m.author,
-        assignedEditor: m.assignedEditor,
-        reviewerCount: m.assignments.length,
-        submittedReviews: m.assignments.filter((a) => a.status === 'SUBMITTED').length,
-        submittedAt: m.submittedAt?.toISOString() ?? null,
-        updatedAt: m.updatedAt.toISOString(),
-      })),
+      data: list.map((m) => {
+        // Authors must not learn who is handling or reviewing their own paper.
+        const isOwnPaper = isManuscriptAuthor(actor, m);
+        return {
+          id: m.id,
+          manuscriptNumber: m.manuscriptNumber,
+          journal: m.journal,
+          title: m.title,
+          articleType: m.articleType,
+          subjectArea: m.subjectArea,
+          status: m.status,
+          reviewModel: m.reviewModel,
+          currentVersion: m.currentVersion,
+          author: m.author,
+          assignedEditor: isOwnPaper ? null : m.assignedEditor,
+          reviewerCount: isOwnPaper ? 0 : m.assignments.length,
+          submittedReviews: isOwnPaper ? 0 : m.assignments.filter((a) => a.status === 'SUBMITTED').length,
+          submittedAt: m.submittedAt?.toISOString() ?? null,
+          updatedAt: m.updatedAt.toISOString(),
+        };
+      }),
     };
+  }
+
+  private assertMaySubmit(actor: RequestAdminContext): void {
+    if (!actor.roles.includes('AUTHOR') && !isGlobalAdmin(actor.roles)) {
+      throw new ForbiddenException('Author role is required to submit a manuscript.');
+    }
+  }
+
+  /** Manuscript PDFs are always private and are only served back through `:id/files/:mediaId`. */
+  @Post('upload')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MANUSCRIPT_BYTES, files: 1 } }))
+  async uploadManuscriptFile(
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @CurrentAdmin() actor: RequestAdminContext,
+    @Req() req: Request,
+  ) {
+    this.assertMaySubmit(actor);
+    if (!file?.buffer) throw new BadRequestException('No file uploaded');
+
+    const stored = await this.storage.saveValidatedFile(file.buffer, 'PRIVATE', 'pdf');
+    const media = await this.prisma.mediaFile.create({
+      data: {
+        ...stored,
+        originalName: (file.originalname || 'manuscript.pdf').replace(/[^\w.\- ]/g, '_').slice(0, 180),
+        visibility: 'PRIVATE',
+        uploadedById: actor.id,
+      },
+    });
+    await this.audit.log({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'manuscript.file_uploaded',
+      resourceType: 'media_file',
+      resourceId: media.id,
+      ipAddress: getClientIp(req),
+      userAgent: req.headers['user-agent'] ?? null,
+      metadata: { sizeBytes: media.sizeBytes },
+    });
+    return { id: media.id, originalName: media.originalName, mimeType: media.mimeType, sizeBytes: media.sizeBytes };
   }
 
   @Post()
@@ -732,26 +756,14 @@ export class ManuscriptsController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!actor.roles.includes('AUTHOR') && !isGlobalAdmin(actor.roles)) {
-      throw new ForbiddenException('Author role is required to submit a manuscript.');
-    }
-
-    const journal = await this.prisma.journal.findFirst({
-      where: { id: body.journalId, deletedAt: null },
-      select: { id: true, name: true, acronym: true, peerReviewModel: true },
-    });
-    if (!journal) throw new NotFoundException('Selected journal was not found.');
-
-    const reviewModel = /single/i.test(journal.peerReviewModel || '')
-      ? 'SINGLE_ANONYMOUS'
-      : /open/i.test(journal.peerReviewModel || '')
-        ? 'OPEN'
-        : 'DOUBLE_ANONYMOUS';
-
-    const manuscriptNumber = await this.nextManuscriptNumber(journal.acronym);
+    this.assertMaySubmit(actor);
+    const journal = await this.assertJournalAcceptsSubmissions(body.journalId);
+    await this.access.assertAttachableManuscriptFile(body.mediaFileId, actor.id);
+    const reviewModel = resolveReviewModel(journal.peerReviewModel);
     const initialStatus: ManuscriptStatus = body.submitImmediately ? 'SUBMITTED' : 'DRAFT';
 
     const created = await this.prisma.$transaction(async (tx) => {
+      const manuscriptNumber = await this.nextManuscriptNumber(tx, journal.acronym);
       const m = await tx.manuscript.create({
         data: {
           manuscriptNumber,
@@ -791,6 +803,7 @@ export class ManuscriptsController {
       return m;
     });
 
+    const { manuscriptNumber } = created;
     if (body.submitImmediately) {
       void this.mailer
         .sendManuscriptSubmitted(actor.email, {
@@ -823,7 +836,7 @@ export class ManuscriptsController {
   }
 
   @Get(':id')
-  async detail(@Param('id') id: string, @CurrentAdmin() actor: RequestAdminContext) {
+  async detail(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() actor: RequestAdminContext) {
     const m = await this.prisma.manuscript.findUnique({
       where: { id },
       include: {
@@ -854,25 +867,9 @@ export class ManuscriptsController {
     });
     if (!m) throw new NotFoundException('Manuscript not found.');
 
-    const accessLevel = this.assertCanReadManuscript(actor, m);
+    const { level: accessLevel, delegations } = await this.access.resolve(actor, m);
     const isAuthorView = accessLevel === 'AUTHOR';
-
-    // Load granular delegations for this journal if user is board/editor
-    let delegations: EditorialDelegations | null = null;
-    if (!isAuthorView) {
-      const membership = await this.prisma.userJournalAssignment.findUnique({
-        where: { userId_journalId: { userId: actor.id, journalId: m.journalId } },
-        select: { permissionsOverride: true, isActive: true },
-      });
-      delegations = resolveEditorialDelegations(
-        actor.roles,
-        membership?.permissionsOverride as Record<string, unknown> | null,
-      );
-      // Board member without canViewAllManuscripts can only view assigned manuscripts!
-      if (accessLevel === 'BOARD' && !delegations.canViewAllManuscripts && m.assignedEditorId !== actor.id) {
-        throw new ForbiddenException('This manuscript is not assigned to you.');
-      }
-    }
+    const canViewReports = Boolean(delegations?.canViewReviewReports);
 
     // Hide confidential editorial discussions & reviewer identities from authors!
     const latestDecision = m.decisions[0];
@@ -914,7 +911,8 @@ export class ManuscriptsController {
         id: h.id,
         fromStatus: h.fromStatus,
         toStatus: h.toStatus,
-        note: h.note,
+        // Staff notes can name the handling editor or discuss reviewers.
+        note: isAuthorView && h.changedById !== actor.id ? null : h.note,
         changedBy: isAuthorView ? 'Editorial Office' : h.changedBy?.fullName ?? 'System',
         createdAt: h.createdAt.toISOString(),
       })),
@@ -945,7 +943,8 @@ export class ManuscriptsController {
             respondedAt: a.respondedAt?.toISOString() ?? null,
             submittedAt: a.submittedAt?.toISOString() ?? null,
             reviewer: a.reviewer,
-            report: a.reviewReport
+            // Reports stay with the reviewer until they are submitted.
+            report: a.reviewReport && !a.reviewReport.isDraft && canViewReports
               ? {
                   id: a.reviewReport.id,
                   isDraft: a.reviewReport.isDraft,
@@ -981,38 +980,36 @@ export class ManuscriptsController {
   @Post(':id/transition')
   @HttpCode(HttpStatus.OK)
   async transition(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(transitionSchema)) body: { toStatus: ManuscriptStatus; note?: string },
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
     const m = await this.prisma.manuscript.findUnique({ where: { id } });
     if (!m) throw new NotFoundException('Manuscript not found.');
-    this.assertCanReadManuscript(actor, m);
-
-    const check = canTransitionManuscript(m.status, body.toStatus, actor.roles);
+    const access = await this.access.resolve(actor, m);
+    const check = canTransitionManuscript(m.status, body.toStatus, workflowRolesFor(access));
     if (!check.allowed) throw new ForbiddenException(check.reason || 'Transition denied.');
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.manuscript.update({
-        where: { id },
-        data: {
-          status: body.toStatus,
-          ...(body.toStatus === 'SUBMITTED' ? { submittedAt: new Date() } : {}),
-          ...(body.toStatus === 'WITHDRAWN' ? { withdrawnAt: new Date() } : {}),
-        },
-      });
-      await tx.manuscriptStatusHistory.create({
-        data: {
-          manuscriptId: id,
-          fromStatus: m.status,
-          toStatus: body.toStatus,
-          changedById: actor.id,
-          note: body.note ?? null,
-        },
-      });
-      return next;
-    });
+    if (body.toStatus === 'SUBMITTED') await this.assertJournalAcceptsSubmissions(m.journalId);
+
+    const now = new Date();
+    const timestamps: Partial<Record<ManuscriptStatus, Prisma.ManuscriptUpdateManyMutationInput>> = {
+      SUBMITTED: { submittedAt: now },
+      WITHDRAWN: { withdrawnAt: now },
+      ACCEPTED: { acceptedAt: now },
+      REJECTED: { rejectedAt: now },
+    };
+    await this.prisma.$transaction((tx) =>
+      changeManuscriptStatus(tx, {
+        manuscriptId: id,
+        from: m.status,
+        to: body.toStatus,
+        changedById: actor.id,
+        note: body.note ?? null,
+        data: timestamps[body.toStatus],
+      }),
+    );
 
     await this.audit.log({
       actorId: actor.id,
@@ -1025,44 +1022,80 @@ export class ManuscriptsController {
       metadata: { from: m.status, to: body.toStatus },
     });
 
-    return { id: updated.id, status: updated.status };
+    return { id, status: body.toStatus };
+  }
+
+  /** The handling editor must be active editorial staff on this journal, and neither author nor reviewer. */
+  private async findAssignableEditor(
+    editorId: string,
+    m: { id: string; journalId: string; authorId: string; coAuthors: unknown },
+  ) {
+    const now = new Date();
+    const membership = await this.prisma.userJournalAssignment.findFirst({
+      where: {
+        userId: editorId,
+        journalId: m.journalId,
+        isActive: true,
+        status: 'ACTIVE',
+        role: { name: { in: EDITORIAL_STAFF_ROLES } },
+        user: { isActive: true, accountStatus: 'ACTIVE' },
+        AND: [
+          { OR: [{ appointmentStart: null }, { appointmentStart: { lte: now } }] },
+          { OR: [{ appointmentEnd: null }, { appointmentEnd: { gt: now } }] },
+        ],
+      },
+      select: { user: { select: { id: true, fullName: true, email: true, orcid: true } } },
+    });
+    if (!membership) throw new BadRequestException('Select an active editor or board member of this journal.');
+    if (isManuscriptAuthor(membership.user, m)) {
+      throw new BadRequestException('Conflict of interest: an author of this manuscript cannot be its editor.');
+    }
+    const reviewing = await this.prisma.reviewerAssignment.count({
+      where: { manuscriptId: m.id, reviewerId: editorId, status: { in: REVIEWER_READABLE_STATUSES } },
+    });
+    if (reviewing > 0) {
+      throw new BadRequestException('A reviewer of this manuscript cannot also be its editor.');
+    }
+    return membership.user;
   }
 
   @Post(':id/assign-editor')
   @HttpCode(HttpStatus.OK)
   async assignEditor(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(assignEditorSchema)) body: { editorId: string; note?: string },
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!isGlobalAdmin(actor.roles) && !actor.roles.includes('CHIEF_EDITOR')) {
-      throw new ForbiddenException('Only Chief Editor or Super Admin may assign editors.');
-    }
     const m = await this.prisma.manuscript.findUnique({ where: { id } });
     if (!m) throw new NotFoundException('Manuscript not found.');
-    assertJournalAccess(actor, m.journalId);
-
-    const editor = await this.prisma.adminUser.findUnique({ where: { id: body.editorId } });
-    if (!editor || !editor.isActive) throw new NotFoundException('Editor account not found or inactive.');
+    const { level } = await this.access.resolveEditorial(actor, m);
+    if (level !== 'GLOBAL' && level !== 'CHIEF') {
+      throw new ForbiddenException('Only Chief Editor or Super Admin may assign editors.');
+    }
+    if (CLOSED_STATUSES.includes(m.status)) {
+      throw new BadRequestException('An editor can only be assigned while the manuscript is in progress.');
+    }
+    const editor = await this.findAssignableEditor(body.editorId, m);
+    const nextStatus: ManuscriptStatus = ['SUBMITTED', 'VALIDATION', 'INITIAL_SCREENING', 'AWAITING_EDITOR'].includes(
+      m.status,
+    )
+      ? 'EDITOR_ASSIGNED'
+      : m.status;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.manuscript.update({
-        where: { id },
-        data: {
-          assignedEditorId: editor.id,
-          status: ['SUBMITTED', 'VALIDATION', 'INITIAL_SCREENING', 'AWAITING_EDITOR'].includes(m.status)
-            ? 'EDITOR_ASSIGNED'
-            : m.status,
-        },
+      const assigned = await tx.manuscript.updateMany({
+        where: { id, status: m.status },
+        data: { assignedEditorId: editor.id, status: nextStatus },
       });
+      if (assigned.count !== 1) {
+        throw new ConflictException('This manuscript was updated by someone else. Reload it and try again.');
+      }
       await tx.manuscriptStatusHistory.create({
         data: {
           manuscriptId: id,
           fromStatus: m.status,
-          toStatus: ['SUBMITTED', 'VALIDATION', 'INITIAL_SCREENING', 'AWAITING_EDITOR'].includes(m.status)
-            ? 'EDITOR_ASSIGNED'
-            : m.status,
+          toStatus: nextStatus,
           changedById: actor.id,
           note: body.note || `Assigned editor: ${editor.fullName}`,
         },
@@ -1095,7 +1128,7 @@ export class ManuscriptsController {
   @Post(':id/revise')
   @HttpCode(HttpStatus.OK)
   async revise(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(reviseSchema)) body: { mediaFileId?: string | null; authorResponse: string },
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
@@ -1108,9 +1141,19 @@ export class ManuscriptsController {
       throw new BadRequestException('Revisions can only be uploaded when a revision is requested.');
     }
 
+    await this.access.assertAttachableManuscriptFile(body.mediaFileId, actor.id);
+
     const nextVersion = m.currentVersion + 1;
-    await this.prisma.$transaction([
-      this.prisma.manuscriptVersion.create({
+    await this.prisma.$transaction(async (tx) => {
+      await changeManuscriptStatus(tx, {
+        manuscriptId: id,
+        from: 'REVISION_REQUESTED',
+        to: 'REVISED_SUBMITTED',
+        changedById: actor.id,
+        note: `Revised manuscript v${nextVersion} submitted`,
+        data: { currentVersion: nextVersion },
+      });
+      await tx.manuscriptVersion.create({
         data: {
           manuscriptId: id,
           versionNumber: nextVersion,
@@ -1118,28 +1161,15 @@ export class ManuscriptsController {
           authorResponse: body.authorResponse,
           uploadedById: actor.id,
         },
-      }),
-      this.prisma.manuscript.update({
-        where: { id },
-        data: { currentVersion: nextVersion, status: 'REVISED_SUBMITTED' },
-      }),
-      this.prisma.manuscriptStatusHistory.create({
-        data: {
-          manuscriptId: id,
-          fromStatus: m.status,
-          toStatus: 'REVISED_SUBMITTED',
-          changedById: actor.id,
-          note: `Revised manuscript v${nextVersion} submitted`,
-        },
-      }),
-    ]);
+      });
+    });
 
     return { versionNumber: nextVersion, status: 'REVISED_SUBMITTED' };
   }
 
   @Post(':id/recommendations')
   async addRecommendation(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(recommendationSchema))
     body: { recommendation: ReviewRecommendation; notes: string; isConfidential?: boolean },
     @CurrentAdmin() actor: RequestAdminContext,
@@ -1147,16 +1177,19 @@ export class ManuscriptsController {
   ) {
     const m = await this.prisma.manuscript.findUnique({ where: { id } });
     if (!m) throw new NotFoundException('Manuscript not found.');
-    const level = this.assertCanReadManuscript(actor, m);
-    if (level === 'AUTHOR') {
-      throw new ForbiddenException('Authors cannot submit editorial recommendations.');
+    const { delegations } = await this.access.resolveEditorial(actor, m);
+    if (!delegations.canSubmitRecommendations) {
+      throw new ForbiddenException('You have not been delegated permission to submit recommendations.');
+    }
+    if (CLOSED_STATUSES.includes(m.status)) {
+      throw new BadRequestException('Recommendations can only be added while the manuscript is in progress.');
     }
 
     const rec = await this.prisma.editorialRecommendation.create({
       data: {
         manuscriptId: id,
         authorId: actor.id,
-        roleName: actor.roles[0] || 'EDITOR',
+        roleName: effectiveRolesOnJournal(actor, m.journalId)[0] ?? 'EDITOR',
         recommendation: body.recommendation,
         notes: body.notes,
         isConfidential: body.isConfidential ?? true,
@@ -1179,7 +1212,7 @@ export class ManuscriptsController {
 
   @Post(':id/decisions')
   async issueDecision(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(decisionSchema))
     body: {
       decision: 'ACCEPTED' | 'REJECTED' | 'REVISION_REQUESTED';
@@ -1198,18 +1231,14 @@ export class ManuscriptsController {
       },
     });
     if (!m) throw new NotFoundException('Manuscript not found.');
-    assertJournalAccess(actor, m.journalId);
-
-    const membership = await this.prisma.userJournalAssignment.findUnique({
-      where: { userId_journalId: { userId: actor.id, journalId: m.journalId } },
-      select: { permissionsOverride: true },
-    });
-    const delegations = resolveEditorialDelegations(
-      actor.roles,
-      membership?.permissionsOverride as Record<string, unknown> | null,
-    );
+    const { delegations } = await this.access.resolveEditorial(actor, m);
     if (!delegations.canIssueFinalDecisions) {
       throw new ForbiddenException('Final editorial decisions require Chief Editor, Super Admin, or explicit delegated decision authority.');
+    }
+    if (!canIssueDecision(m.status, body.decision)) {
+      throw new BadRequestException(
+        `A manuscript in ${m.status.replace(/_/g, ' ').toLowerCase()} cannot be ${body.decision.replace(/_/g, ' ').toLowerCase()}.`,
+      );
     }
 
     const revisionDeadline =
@@ -1228,24 +1257,18 @@ export class ManuscriptsController {
           releaseReviewsToAuthor: Boolean(body.releaseReviewsToAuthor),
         },
       });
-      await tx.manuscript.update({
-        where: { id },
+      await changeManuscriptStatus(tx, {
+        manuscriptId: id,
+        from: m.status,
+        to: body.decision,
+        changedById: actor.id,
+        note: `Decision issued: ${body.decision}`,
         data: {
-          status: body.decision,
           decisionSummary: body.decisionLetter,
           decisionIssuedAt: new Date(),
           revisionDeadline,
           ...(body.decision === 'ACCEPTED' ? { acceptedAt: new Date() } : {}),
           ...(body.decision === 'REJECTED' ? { rejectedAt: new Date() } : {}),
-        },
-      });
-      await tx.manuscriptStatusHistory.create({
-        data: {
-          manuscriptId: id,
-          fromStatus: m.status,
-          toStatus: body.decision,
-          changedById: actor.id,
-          note: `Decision issued: ${body.decision}`,
         },
       });
       await tx.inAppNotification.create({
@@ -1291,42 +1314,40 @@ export class ManuscriptsController {
    */
   @Get(':id/files/:mediaId')
   async downloadManuscriptFile(
-    @Param('id') id: string,
-    @Param('mediaId') mediaId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('mediaId', ParseUUIDPipe) mediaId: string,
     @CurrentAdmin() actor: RequestAdminContext,
-    @Res() res: Response,
-  ) {
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
     const m = await this.prisma.manuscript.findUnique({
       where: { id },
       include: { versions: true, assignments: true },
     });
     if (!m) throw new NotFoundException('Manuscript not found.');
 
-    const belongsToManuscript = m.versions.some(
-      (v) => v.mediaFileId === mediaId || v.supplementaryIds.includes(mediaId),
-    );
-    if (!belongsToManuscript) throw new NotFoundException('File does not belong to this manuscript.');
+    const version = m.versions.find((v) => v.mediaFileId === mediaId || v.supplementaryIds.includes(mediaId));
+    if (!version) throw new NotFoundException('File does not belong to this manuscript.');
 
-    const isAssignedReviewer = m.assignments.some(
-      (a) =>
-        a.reviewerId === actor.id &&
-        ['ACCEPTED', 'IN_PROGRESS', 'SUBMITTED'].includes(a.status),
-    );
-    if (!isAssignedReviewer) {
-      this.assertCanReadManuscript(actor, m);
-    }
+    const isAuthor = await this.access.isAuthor(actor, m);
+    const isReviewer =
+      !isAuthor &&
+      m.assignments.some((a) => a.reviewerId === actor.id && REVIEWER_READABLE_STATUSES.includes(a.status));
+    if (!isReviewer) await this.access.resolve(actor, m);
 
-    const media = await this.prisma.mediaFile.findUnique({ where: { id: mediaId } });
-    if (!media || media.deletedAt) throw new NotFoundException('File not found.');
+    const media = await this.prisma.mediaFile.findFirst({ where: { id: mediaId, deletedAt: null } });
+    if (!media) throw new NotFoundException('File not found.');
 
-    const buf = await this.storage.readFileBuffer(
-      media.storageKey,
-      media.storageProvider === 's3' ? 's3' : 'local',
-    );
-    res.setHeader('Content-Type', media.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(media.originalName)}"`);
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.send(buf);
+    // Authors often put their own name in the file name, which would unblind the reviewer.
+    const supplementaryIndex = version.supplementaryIds.indexOf(mediaId);
+    const supplementarySuffix = supplementaryIndex >= 0 ? `-supplementary-${supplementaryIndex + 1}` : '';
+    const extension = media.storageKey.split('.').pop() ?? 'pdf';
+    const anonymousName = `${m.manuscriptNumber}-v${version.versionNumber}${supplementarySuffix}.${extension}`;
+
+    return streamStoredFile(this.storage, res, media, {
+      fileName: isReviewer && m.reviewModel === 'DOUBLE_ANONYMOUS' ? anonymousName : media.originalName,
+      disposition: 'attachment',
+      cacheControl: 'private, no-store',
+    });
   }
 }
 
@@ -1341,6 +1362,7 @@ export class ReviewerController {
     private readonly config: ConfigService,
     private readonly audit: AuditService,
     private readonly mailer: MailerService,
+    private readonly access: ManuscriptAccessService,
   ) {}
 
   @Get('reviewers/pool')
@@ -1349,12 +1371,19 @@ export class ReviewerController {
     @Query('journalId') journalId?: string,
     @Query('q') q?: string,
   ) {
-    if (!hasEditorialStaffRole(actor.roles)) {
-      throw new ForbiddenException('Only editorial personnel may search the reviewer pool.');
+    const isPlatformAdmin = isGlobalAdmin(actor.roles);
+    if (!isPlatformAdmin) {
+      if (!journalId) throw new BadRequestException('Select a journal to search its reviewer pool.');
+      if (!editorialLevelOnJournal(actor, journalId)) {
+        throw new ForbiddenException('Only editorial personnel may search the reviewer pool.');
+      }
+      const { canInviteReviewers } = await this.access.delegationsFor(actor, journalId);
+      if (!canInviteReviewers) {
+        throw new ForbiddenException('You have not been delegated permission to invite reviewers for this journal.');
+      }
     }
-    if (journalId) assertJournalAccess(actor, journalId);
 
-    const where: Record<string, unknown> = {
+    const where: Prisma.AdminUserWhereInput = {
       isActive: true,
       emailVerified: true,
       accountStatus: 'ACTIVE',
@@ -1391,8 +1420,13 @@ export class ReviewerController {
         reviewerAvailable: true,
         maxActiveReviews: true,
         reviewerAssignments: {
-          where: { status: { in: ['INVITED', 'ACCEPTED', 'IN_PROGRESS'] } },
+          where: { status: { in: ['INVITED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE'] } },
           select: { id: true },
+        },
+        journalAssignments: {
+          where: { journalId: journalId ?? undefined, isActive: true },
+          select: { id: true },
+          take: 1,
         },
       },
     });
@@ -1401,7 +1435,7 @@ export class ReviewerController {
       data: reviewers.map((r) => ({
         id: r.id,
         fullName: r.fullName,
-        email: r.email,
+        email: isPlatformAdmin || r.journalAssignments.length > 0 ? r.email : maskEmail(r.email),
         institution: r.institution,
         country: r.country,
         researchInterests: r.researchInterests,
@@ -1414,47 +1448,56 @@ export class ReviewerController {
     };
   }
 
-  @Post('manuscripts/:id/reviewers')
-  async inviteReviewer(
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(inviteReviewerSchema))
-    body: { reviewerId: string; deadlineDays: number },
-    @CurrentAdmin() actor: RequestAdminContext,
-    @Req() req: Request,
-  ) {
-    if (!hasEditorialStaffRole(actor.roles)) {
-      throw new ForbiddenException('Editorial authorization required to invite reviewers.');
-    }
+  private async loadManuscriptForReviewerInvite(id: string, actor: RequestAdminContext) {
     const m = await this.prisma.manuscript.findUnique({
       where: { id },
       include: { journal: { select: { id: true, name: true } } },
     });
     if (!m) throw new NotFoundException('Manuscript not found.');
-    assertJournalAccess(actor, m.journalId);
-
-    const membership = await this.prisma.userJournalAssignment.findUnique({
-      where: { userId_journalId: { userId: actor.id, journalId: m.journalId } },
-      select: { permissionsOverride: true },
-    });
-    const delegations = resolveEditorialDelegations(
-      actor.roles,
-      membership?.permissionsOverride as Record<string, unknown> | null,
-    );
+    const { delegations } = await this.access.resolveEditorial(actor, m);
     if (!delegations.canInviteReviewers) {
       throw new ForbiddenException('You have not been delegated permission to invite reviewers for this journal.');
     }
-
-    if (m.authorId === body.reviewerId) {
-      throw new BadRequestException('Conflict of interest: the manuscript author cannot be invited as a reviewer.');
+    if (!REVIEWER_INVITABLE_STATUSES.includes(m.status)) {
+      throw new BadRequestException('Reviewers can only be invited while the manuscript is under editorial review.');
     }
+    return m;
+  }
+
+  @Post('manuscripts/:id/reviewers')
+  async inviteReviewer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(inviteReviewerSchema))
+    body: { reviewerId: string; deadlineDays: number },
+    @CurrentAdmin() actor: RequestAdminContext,
+    @Req() req: Request,
+  ) {
+    const m = await this.loadManuscriptForReviewerInvite(id, actor);
 
     const reviewer = await this.prisma.adminUser.findUnique({ where: { id: body.reviewerId } });
-    if (!reviewer || !reviewer.isActive) throw new NotFoundException('Reviewer not found or inactive.');
+    if (!reviewer || !reviewer.isActive || reviewer.accountStatus !== 'ACTIVE') {
+      throw new NotFoundException('Reviewer not found or inactive.');
+    }
+    if (isManuscriptAuthor(reviewer, m)) {
+      throw new BadRequestException('Conflict of interest: an author of this manuscript cannot review it.');
+    }
+    if (reviewer.id === m.assignedEditorId) {
+      throw new BadRequestException('The handling editor cannot also review this manuscript.');
+    }
 
+    const currentRound = m.currentVersion || 1;
     const existing = await this.prisma.reviewerAssignment.findUnique({
-      where: { manuscriptId_reviewerId: { manuscriptId: m.id, reviewerId: reviewer.id } },
+      where: {
+        manuscriptId_reviewerId_roundNumber: {
+          manuscriptId: m.id,
+          reviewerId: reviewer.id,
+          roundNumber: currentRound,
+        },
+      },
     });
-    if (existing) throw new ConflictException('This reviewer has already been invited for this manuscript.');
+    if (existing) {
+      throw new ConflictException('This reviewer has already been invited for this revision round.');
+    }
 
     const deadline = new Date(Date.now() + body.deadlineDays * 24 * 60 * 60 * 1000);
     const invToken = generateOpaqueToken(24);
@@ -1466,21 +1509,20 @@ export class ReviewerController {
           journalId: m.journalId,
           reviewerId: reviewer.id,
           invitedById: actor.id,
+          roundNumber: currentRound,
           status: 'INVITED',
           invitationTokenHash: sha256Hex(invToken),
           deadline,
         },
       });
-      if (['EDITOR_ASSIGNED', 'REVIEWER_SELECTION'].includes(m.status)) {
-        await tx.manuscript.update({ where: { id: m.id }, data: { status: 'REVIEWER_INVITED' } });
-        await tx.manuscriptStatusHistory.create({
-          data: {
-            manuscriptId: m.id,
-            fromStatus: m.status,
-            toStatus: 'REVIEWER_INVITED',
-            changedById: actor.id,
-            note: 'Reviewer invitation sent',
-          },
+      const nextStatus = statusAfterReviewerInvited(m.status);
+      if (nextStatus) {
+        await changeManuscriptStatus(tx, {
+          manuscriptId: m.id,
+          from: m.status,
+          to: nextStatus,
+          changedById: actor.id,
+          note: 'Reviewer invitation sent',
         });
       }
       await tx.inAppNotification.create({
@@ -1529,35 +1571,18 @@ export class ReviewerController {
    */
   @Post('manuscripts/:id/reviewers/invite-by-email')
   async inviteReviewerByEmail(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(inviteReviewerByEmailSchema))
     body: { email: string; fullName: string; deadlineDays: number; message?: string | null },
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!hasEditorialStaffRole(actor.roles)) {
-      throw new ForbiddenException('Editorial authorization required to invite reviewers.');
-    }
-    const m = await this.prisma.manuscript.findUnique({
-      where: { id },
-      include: { journal: { select: { id: true, name: true } } },
-    });
-    if (!m) throw new NotFoundException('Manuscript not found.');
-    assertJournalAccess(actor, m.journalId);
-
-    const membership = await this.prisma.userJournalAssignment.findUnique({
-      where: { userId_journalId: { userId: actor.id, journalId: m.journalId } },
-      select: { permissionsOverride: true },
-    });
-    const delegations = resolveEditorialDelegations(
-      actor.roles,
-      membership?.permissionsOverride as Record<string, unknown> | null,
-    );
-    if (!delegations.canInviteReviewers) {
-      throw new ForbiddenException('You have not been delegated permission to invite reviewers for this journal.');
-    }
+    const m = await this.loadManuscriptForReviewerInvite(id, actor);
 
     const email = body.email.trim().toLowerCase();
+    if (isManuscriptAuthor({ email }, m)) {
+      throw new BadRequestException('Conflict of interest: an author of this manuscript cannot review it.');
+    }
     const existingUser = await this.prisma.adminUser.findUnique({ where: { email } });
     if (existingUser) {
       // Reuse existing account — zero duplicate accounts!
@@ -1634,20 +1659,32 @@ export class ReviewerController {
 
   @Post('reviewer/assignments/:id/remind')
   @HttpCode(HttpStatus.OK)
-  async remindReviewer(@Param('id') id: string, @CurrentAdmin() actor: RequestAdminContext) {
-    if (!hasEditorialStaffRole(actor.roles)) {
-      throw new ForbiddenException('Editorial authorization required.');
-    }
+  async remindReviewer(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() actor: RequestAdminContext) {
     const a = await this.prisma.reviewerAssignment.findUnique({
       where: { id },
       include: {
-        manuscript: { select: { manuscriptNumber: true } },
+        manuscript: true,
         journal: { select: { id: true, name: true } },
         reviewer: { select: { email: true, fullName: true } },
       },
     });
     if (!a) throw new NotFoundException('Assignment not found.');
-    assertJournalAccess(actor, a.journalId);
+    const { delegations } = await this.access.resolveEditorial(actor, a.manuscript);
+    if (!delegations.canInviteReviewers) {
+      throw new ForbiddenException('You have not been delegated permission to manage reviewers for this journal.');
+    }
+    // Claiming the reminder first means two clicks can never send two emails.
+    const claimed = await this.prisma.reviewerAssignment.updateMany({
+      where: {
+        id,
+        status: { in: ['INVITED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE'] },
+        OR: [{ reminderSentAt: null }, { reminderSentAt: { lt: new Date(Date.now() - REMINDER_COOLDOWN_MS) } }],
+      },
+      data: { reminderSentAt: new Date() },
+    });
+    if (claimed.count !== 1) {
+      throw new ConflictException('No reminder is due: one was sent in the last 24 hours, or the review is finished.');
+    }
 
     const delivery = await this.mailer.sendReviewerReminder(a.reviewer.email, {
       reviewerName: a.reviewer.fullName,
@@ -1656,11 +1693,6 @@ export class ReviewerController {
       deadlineDate: a.deadline.toISOString().slice(0, 10),
       portalUrl: `${portalBaseUrl(this.config)}/reviewer`,
       journalId: a.journalId,
-    });
-
-    await this.prisma.reviewerAssignment.update({
-      where: { id },
-      data: { reminderSentAt: new Date() },
     });
 
     return { sent: delivery.sent };
@@ -1697,7 +1729,7 @@ export class ReviewerController {
     return {
       data: list.map((a) => ({
         id: a.id,
-        status: a.status === 'ACCEPTED' && a.deadline.getTime() < now ? 'OVERDUE' : a.status,
+        status: ['ACCEPTED', 'IN_PROGRESS'].includes(a.status) && a.deadline.getTime() < now ? 'OVERDUE' : a.status,
         deadline: a.deadline.toISOString(),
         coiDeclared: a.coiDeclared,
         invitedAt: a.invitedAt.toISOString(),
@@ -1710,13 +1742,13 @@ export class ReviewerController {
           id: a.manuscript.id,
           manuscriptNumber: a.manuscript.manuscriptNumber,
           title: a.manuscript.title,
-          abstract: ['ACCEPTED', 'IN_PROGRESS', 'SUBMITTED'].includes(a.status) ? a.manuscript.abstract : a.manuscript.abstract.slice(0, 320),
+          abstract: REVIEWER_READABLE_STATUSES.includes(a.status) ? a.manuscript.abstract : a.manuscript.abstract.slice(0, 320),
           keywords: a.manuscript.keywords,
           articleType: a.manuscript.articleType,
           reviewModel: a.manuscript.reviewModel,
           subjectArea: a.manuscript.subjectArea,
           currentVersion: a.manuscript.currentVersion,
-          latestFileId: ['ACCEPTED', 'IN_PROGRESS', 'SUBMITTED'].includes(a.status)
+          latestFileId: REVIEWER_READABLE_STATUSES.includes(a.status)
             ? a.manuscript.versions[0]?.mediaFileId ?? null
             : null,
         }),
@@ -1737,7 +1769,7 @@ export class ReviewerController {
   @Post('reviewer/assignments/:id/respond')
   @HttpCode(HttpStatus.OK)
   async respondAssignment(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(respondAssignmentSchema))
     body: { action: 'ACCEPT' | 'DECLINE' | 'RECUSE'; coiDeclared?: boolean; coiNotes?: string | null; declineReason?: string | null },
     @CurrentAdmin() actor: RequestAdminContext,
@@ -1749,16 +1781,27 @@ export class ReviewerController {
       include: { manuscript: true },
     });
     if (!a) throw new NotFoundException('Review assignment not found.');
-    if (!['INVITED', 'ACCEPTED', 'IN_PROGRESS'].includes(a.status)) {
+    // Accepting or declining answers an invitation; recusal is also possible after accepting.
+    const respondableFrom =
+      body.action === 'RECUSE' ? (['INVITED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE'] as const) : (['INVITED'] as const);
+    if (!respondableFrom.some((status) => status === a.status)) {
       throw new BadRequestException(`Cannot respond to assignment in status ${a.status}.`);
+    }
+    if (body.action === 'ACCEPT') {
+      if (body.coiDeclared || (await this.access.isAuthor(actor, a.manuscript))) {
+        throw new BadRequestException('You have a conflict of interest on this manuscript, so please recuse yourself.');
+      }
+      if (!REVIEW_OPEN_STATUSES.includes(a.manuscript.status)) {
+        throw new BadRequestException('This manuscript is no longer under review.');
+      }
     }
 
     const nextStatus =
       body.action === 'ACCEPT' ? 'ACCEPTED' : body.action === 'DECLINE' ? 'DECLINED' : 'RECUSED';
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.reviewerAssignment.update({
-        where: { id: a.id },
+      const responded = await tx.reviewerAssignment.updateMany({
+        where: { id: a.id, status: a.status },
         data: {
           status: nextStatus,
           coiDeclared: Boolean(body.coiDeclared),
@@ -1767,16 +1810,16 @@ export class ReviewerController {
           respondedAt: new Date(),
         },
       });
-      if (nextStatus === 'ACCEPTED' && a.manuscript.status === 'REVIEWER_INVITED') {
-        await tx.manuscript.update({ where: { id: a.manuscriptId }, data: { status: 'UNDER_REVIEW' } });
-        await tx.manuscriptStatusHistory.create({
-          data: {
-            manuscriptId: a.manuscriptId,
-            fromStatus: a.manuscript.status,
-            toStatus: 'UNDER_REVIEW',
-            changedById: actor.id,
-            note: 'Reviewer accepted invitation',
-          },
+      if (responded.count !== 1) throw new ConflictException('This invitation was already answered.');
+      if (nextStatus !== 'ACCEPTED') {
+        await completeReviewRoundIfReady(tx, a.manuscriptId, actor.id);
+      } else if (a.manuscript.status === 'REVIEWER_INVITED') {
+        await changeManuscriptStatus(tx, {
+          manuscriptId: a.manuscriptId,
+          from: 'REVIEWER_INVITED',
+          to: 'UNDER_REVIEW',
+          changedById: actor.id,
+          note: 'Reviewer accepted invitation',
         });
       }
     });
@@ -1797,7 +1840,7 @@ export class ReviewerController {
   @Post('reviewer/assignments/:id/review')
   @HttpCode(HttpStatus.OK)
   async submitReview(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(submitReviewSchema))
     body: z.infer<typeof submitReviewSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
@@ -1814,8 +1857,22 @@ export class ReviewerController {
     if (!['ACCEPTED', 'IN_PROGRESS', 'OVERDUE'].includes(a.status)) {
       throw new BadRequestException('You must accept this review invitation before submitting a report.');
     }
+    if (!REVIEW_OPEN_STATUSES.includes(a.manuscript.status)) {
+      throw new BadRequestException('This manuscript is no longer under review.');
+    }
+    if (await this.access.isAuthor(actor, a.manuscript)) {
+      throw new ForbiddenException(CONFLICT_OF_INTEREST_MESSAGE);
+    }
 
     const report = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.reviewerAssignment.updateMany({
+        where: { id: a.id, status: { in: ['ACCEPTED', 'IN_PROGRESS', 'OVERDUE'] } },
+        data: {
+          status: body.isDraft ? 'IN_PROGRESS' : 'SUBMITTED',
+          ...(body.isDraft ? {} : { submittedAt: new Date() }),
+        },
+      });
+      if (claimed.count !== 1) throw new ConflictException('This review was already submitted.');
       const saved = await tx.reviewReport.upsert({
         where: { assignmentId: a.id },
         create: {
@@ -1838,28 +1895,7 @@ export class ReviewerController {
           submittedAt: body.isDraft ? null : new Date(),
         },
       });
-      await tx.reviewerAssignment.update({
-        where: { id: a.id },
-        data: {
-          status: body.isDraft ? 'IN_PROGRESS' : 'SUBMITTED',
-          ...(body.isDraft ? {} : { submittedAt: new Date() }),
-        },
-      });
-      if (!body.isDraft && ['UNDER_REVIEW', 'REVIEWER_INVITED', 'RE_REVIEW'].includes(a.manuscript.status)) {
-        await tx.manuscript.update({
-          where: { id: a.manuscriptId },
-          data: { status: 'REVIEWS_RECEIVED' },
-        });
-        await tx.manuscriptStatusHistory.create({
-          data: {
-            manuscriptId: a.manuscriptId,
-            fromStatus: a.manuscript.status,
-            toStatus: 'REVIEWS_RECEIVED',
-            changedById: actor.id,
-            note: 'Peer review report submitted',
-          },
-        });
-      }
+      if (!body.isDraft) await completeReviewRoundIfReady(tx, a.manuscriptId, actor.id);
       return saved;
     });
 
@@ -1891,14 +1927,14 @@ export class ReviewerController {
   @Post('reviewer/assignments/:id/extension')
   @HttpCode(HttpStatus.OK)
   async requestExtension(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(extensionRequestSchema)) body: { days: number },
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
     const a = await this.prisma.reviewerAssignment.findFirst({
-      where: { id, reviewerId: actor.id },
+      where: { id, reviewerId: actor.id, status: { in: ['INVITED', 'ACCEPTED', 'IN_PROGRESS', 'OVERDUE'] } },
     });
-    if (!a) throw new NotFoundException('Review assignment not found.');
+    if (!a) throw new NotFoundException('No open review assignment found.');
     await this.prisma.reviewerAssignment.update({
       where: { id: a.id },
       data: { extensionRequestedDays: body.days },
@@ -1917,20 +1953,13 @@ export class EditorialOverviewController {
 
   @Get('editorial/overview')
   async overview(@CurrentAdmin() actor: RequestAdminContext, @Query('journalId') journalId?: string) {
-    if (!hasEditorialStaffRole(actor.roles)) {
+    const global = isGlobalAdmin(actor.roles);
+    const assigned = Object.keys(actor.journalRoles ?? {}).filter((id) => editorialLevelOnJournal(actor, id));
+    const allowed = global || (journalId ? assigned.includes(journalId) : assigned.length > 0);
+    if (!allowed) {
       throw new ForbiddenException('Editorial overview is restricted to authorized editorial and administrative staff.');
     }
-    const global = isGlobalAdmin(actor.roles);
-    const assigned = actor.assignedJournalIds ?? [];
-
-    const scopeJournalIds = journalId
-      ? (() => {
-          assertJournalAccess(actor, journalId);
-          return [journalId];
-        })()
-      : global
-        ? undefined
-        : assigned;
+    const scopeJournalIds = journalId ? [journalId] : global ? undefined : assigned;
 
     const msWhere = scopeJournalIds ? { journalId: { in: scopeJournalIds } } : {};
 
@@ -1953,9 +1982,9 @@ export class EditorialOverviewController {
       global ? this.prisma.adminUser.count() : Promise.resolve(0),
       global ? this.prisma.userInvitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } }) : Promise.resolve(0),
       global ? this.prisma.adminUser.count({ where: { accountStatus: { in: ['PENDING_VERIFICATION', 'PENDING_APPROVAL'] } } }) : Promise.resolve(0),
-      hasEditorialStaffRole(actor.roles) ? this.prisma.manuscript.count({ where: msWhere }) : Promise.resolve(0),
-      hasEditorialStaffRole(actor.roles) ? this.prisma.manuscript.count({ where: { ...msWhere, status: { in: ['UNDER_REVIEW', 'REVIEWER_INVITED', 'RE_REVIEW'] } } }) : Promise.resolve(0),
-      hasEditorialStaffRole(actor.roles) ? this.prisma.manuscript.count({ where: { ...msWhere, status: { in: ['REVIEWS_RECEIVED', 'EDITORIAL_ASSESSMENT', 'DECISION_PENDING'] } } }) : Promise.resolve(0),
+      this.prisma.manuscript.count({ where: msWhere }),
+      this.prisma.manuscript.count({ where: { ...msWhere, status: { in: ['UNDER_REVIEW', 'REVIEWER_INVITED', 'RE_REVIEW'] } } }),
+      this.prisma.manuscript.count({ where: { ...msWhere, status: { in: ['REVIEWS_RECEIVED', 'EDITORIAL_ASSESSMENT', 'DECISION_PENDING'] } } }),
       this.prisma.manuscript.count({ where: { authorId: actor.id } }),
       this.prisma.reviewerAssignment.count({ where: { reviewerId: actor.id, status: 'INVITED' } }),
       this.prisma.reviewerAssignment.count({ where: { reviewerId: actor.id, status: { in: ['ACCEPTED', 'IN_PROGRESS'] } } }),
