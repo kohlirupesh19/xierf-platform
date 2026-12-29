@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, BookOpen, Users } from 'lucide-react';
-import { getJournalSettings, listPublicJournals, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, listPublicJournals, listMainWebsitePolicies } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,7 @@ export const metadata = {
 export default async function EditorialTeamNoticePage() {
   const [settings, pages, journalsRes] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
     listPublicJournals({ limit: '24' }),
   ]);
 

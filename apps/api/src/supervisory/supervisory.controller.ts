@@ -14,13 +14,14 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import type {
+import {
+  ManuscriptStatus,
   MessageVisibility,
-  Prisma,
-  ReviewMode,
   ReviewPriority,
   ReviewRequestStatus,
   ReviewResourceType,
+  type Prisma,
+  type ReviewMode,
 } from '@prisma/client';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -30,12 +31,38 @@ import {
   type RequestAdminContext,
 } from '../common/decorators';
 import { ZodValidationPipe } from '../common/http';
+import { parseEnumFilter } from '../common/query';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
-import { assertJournalAccess, SuperAdminGuard } from '../auth/guards';
+import { SuperAdminGuard } from '../auth/guards';
+import { JOURNAL_SCOPES, accessibleJournalIds, assertJournalScope } from '../common/journal-scope';
+import { safeHttpUrlSchema, safeInternalPathSchema } from '@ijfma/validation';
 import { SupervisoryService } from './supervisory.service';
 
 const NON_PUBLICATION_FILTER = { notIn: ['VOLUME', 'ISSUE', 'ARTICLE'] as ReviewResourceType[] };
+
+/** The publication overview lists every article, so it leaves out abstracts and other long texts. */
+const PUBLICATION_ARTICLE_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  articleType: true,
+  doi: true,
+  pageRange: true,
+  status: true,
+  publicationDate: true,
+  publishedAt: true,
+  deletedAt: true,
+  articleAuthors: {
+    orderBy: { authorOrder: 'asc' },
+    select: { author: { select: { fullName: true, affiliation: true } } },
+  },
+  articleFiles: {
+    where: { isCurrent: true },
+    select: { role: true, mediaFile: { select: { id: true, originalName: true, mimeType: true } } },
+  },
+} satisfies Prisma.ArticleSelect;
+type PublicationArticle = Prisma.ArticleGetPayload<{ select: typeof PUBLICATION_ARTICLE_SELECT }>;
 
 const RESOURCE_TYPES = [
   'VOLUME',
@@ -64,7 +91,12 @@ const decisionSchema = z.object({
   summary: z.string().trim().max(2000).optional().nullable(),
   reason: z.string().trim().max(2000).optional().nullable(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'CRITICAL']).optional(),
-  deadline: z.string().trim().optional().nullable(),
+  deadline: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || !Number.isNaN(Date.parse(value)), 'Enter a valid deadline date')
+    .optional()
+    .nullable(),
   resubmissionRequired: z.boolean().optional(),
   fieldComments: z
     .array(
@@ -80,7 +112,10 @@ const decisionSchema = z.object({
 const submitChangesSchema = z.object({
   changeSummary: z.string().trim().min(3).max(4000),
   fieldPath: z.string().trim().max(120).optional().nullable(),
-  referenceUrl: z.string().trim().max(500).optional().nullable(),
+  referenceUrl: z
+    .union([safeHttpUrlSchema, safeInternalPathSchema, z.literal('')])
+    .optional()
+    .nullable(),
 });
 
 const commentSchema = z.object({
@@ -90,6 +125,39 @@ const commentSchema = z.object({
   visibility: z.enum(['INTERNAL_SUPER_ADMIN', 'EDITOR_VISIBLE', 'GENERAL_JOURNAL']).optional(),
   fieldPath: z.string().trim().max(120).optional().nullable(),
   body: z.string().trim().min(2).max(4000),
+});
+
+const deadlineSchema = z
+  .string()
+  .trim()
+  .refine((value) => !Number.isNaN(Date.parse(value)), 'Enter a valid deadline date')
+  .optional()
+  .nullable();
+
+const reviewCommentSchema = commentSchema.pick({ parentId: true, visibility: true, fieldPath: true, body: true });
+
+const changeRequestSchema = z.object({
+  journalId: z.string().uuid(),
+  resourceType: z.enum(RESOURCE_TYPES).optional(),
+  resourceId: z.string().uuid().optional().nullable(),
+  title: z.string().trim().max(300).optional().nullable(),
+  summary: z.string().trim().min(1, 'Describe the change you need').max(4000),
+  fieldPath: z.string().trim().max(120).optional().nullable(),
+  priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'CRITICAL']).optional(),
+  deadline: deadlineSchema,
+});
+
+const volumeBundleSchema = z.object({
+  volumeId: z.string().uuid(),
+  changeSummary: z.string().trim().max(1000).optional().nullable(),
+  note: z.string().trim().max(1000).optional().nullable(),
+});
+
+const publicationDecisionSchema = z.object({
+  resourceType: z.enum(['VOLUME', 'ISSUE', 'ARTICLE']),
+  resourceId: z.string().uuid(),
+  decision: z.enum(['APPROVE', 'REQUEST_CHANGES']),
+  reason: z.string().trim().max(4000).optional().nullable(),
 });
 
 const upsertPolicySchema = z.object({
@@ -107,6 +175,23 @@ export class SupervisoryController {
     private readonly supervisory: SupervisoryService,
     private readonly audit: AuditService,
   ) {}
+
+  /** Journals whose supervisory threads the actor may read, as a Prisma filter. */
+  private readableJournals(
+    actor: RequestAdminContext,
+    journalId?: string,
+  ): { journalId?: string | { in: string[] } } {
+    if (journalId) {
+      assertJournalScope(actor, journalId, JOURNAL_SCOPES.SUPERVISORY_READ);
+      return { journalId };
+    }
+    const ids = accessibleJournalIds(actor, JOURNAL_SCOPES.SUPERVISORY_READ);
+    if (ids === null) return {};
+    if (ids.length === 0) {
+      throw new ForbiddenException('Supervisory records are restricted to authorized editorial and publisher staff.');
+    }
+    return { journalId: { in: ids } };
+  }
 
   // =========================================================
   // 1. SUPER ADMIN SUPERVISORY DASHBOARD OVERVIEW
@@ -375,14 +460,13 @@ export class SupervisoryController {
     @Query('sort') sort?: string,
   ) {
     const now = new Date();
+    const resourceTypeFilter =
+      parseEnumFilter(ReviewResourceType, resourceType, 'resource type') ?? NON_PUBLICATION_FILTER;
     const where: Prisma.ReviewRequestWhereInput = {
       ...(journalId ? { journalId } : {}),
-      resourceType:
-        resourceType && resourceType !== 'ALL'
-          ? (resourceType as ReviewResourceType)
-          : NON_PUBLICATION_FILTER,
-      ...(status && status !== 'ALL' ? { status: status as ReviewRequestStatus } : {}),
-      ...(priority && priority !== 'ALL' ? { priority: priority as ReviewPriority } : {}),
+      resourceType: resourceTypeFilter,
+      status: parseEnumFilter(ReviewRequestStatus, status, 'review status'),
+      priority: parseEnumFilter(ReviewPriority, priority, 'priority'),
       ...(overdue === 'true'
         ? {
             deadline: { lt: now },
@@ -431,10 +515,7 @@ export class SupervisoryController {
         by: ['status'],
         where: {
           ...(journalId ? { journalId } : {}),
-          resourceType:
-            resourceType && resourceType !== 'ALL'
-              ? (resourceType as ReviewResourceType)
-              : NON_PUBLICATION_FILTER,
+          resourceType: resourceTypeFilter,
         },
         _count: { _all: true },
       }),
@@ -478,23 +559,8 @@ export class SupervisoryController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Query('journalId') journalId?: string,
   ) {
-    const isSuper = actor.roles.includes('SUPER_ADMIN');
-    const isEditorial = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD', 'JOURNAL_ADMIN'].includes(r),
-    );
-    if (!isSuper && !isEditorial) {
-      throw new ForbiddenException('Editorial feedback is restricted to authorized editorial staff.');
-    }
-
-    const where: Prisma.ReviewRequestWhereInput = {};
-    if (journalId) {
-      assertJournalAccess(actor, journalId);
-      where.journalId = journalId;
-    } else if (!isSuper) {
-      const assigned = actor.assignedJournalIds ?? [];
-      if (assigned.length === 0) return { data: [], messages: [] };
-      where.journalId = { in: assigned };
-    }
+    const journalFilter = this.readableJournals(actor, journalId);
+    const where: Prisma.ReviewRequestWhereInput = journalFilter;
 
     const [reviews, messages] = await Promise.all([
       this.prisma.reviewRequest.findMany({
@@ -517,7 +583,7 @@ export class SupervisoryController {
       }),
       this.prisma.reviewComment.findMany({
         where: {
-          ...(journalId ? { journalId } : !isSuper ? { journalId: { in: actor.assignedJournalIds ?? [] } } : {}),
+          ...journalFilter,
           visibility: { not: 'INTERNAL_SUPER_ADMIN' },
           isResolved: false,
         },
@@ -598,15 +664,10 @@ export class SupervisoryController {
     });
     if (!review) throw new NotFoundException('Review request not found.');
 
-    if (!isSuper) {
-      if (!actor.roles.some((r) => ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'].includes(r))) {
-        throw new ForbiddenException('Insufficient permissions to inspect this review.');
-      }
-      assertJournalAccess(actor, review.journalId);
-    }
+    assertJournalScope(actor, review.journalId, JOURNAL_SCOPES.SUPERVISORY_READ);
 
     const live = await this.supervisory
-      .fetchResourceSnapshot(review.resourceType, review.resourceId)
+      .fetchResourceSnapshot(review.resourceType, review.resourceId, review.journalId)
       .catch(() => null);
 
     return {
@@ -641,17 +702,11 @@ export class SupervisoryController {
     body: z.infer<typeof submitSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    const canSubmit = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'JOURNAL_ADMIN', 'SUPER_ADMIN'].includes(r),
-    );
-    if (!canSubmit) {
-      throw new ForbiddenException('Only authorized editorial staff can submit resources for publisher review.');
-    }
     const { journalId } = await this.supervisory.fetchResourceSnapshot(
       body.resourceType as ReviewResourceType,
       body.resourceId,
     );
-    assertJournalAccess(actor, journalId);
+    assertJournalScope(actor, journalId, JOURNAL_SCOPES.SUPERVISORY_SUBMIT);
 
     return this.supervisory.submitForReview({
       actor,
@@ -687,23 +742,12 @@ export class SupervisoryController {
   @Post('reviews/:id/comments')
   async postReviewComment(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { parentId?: string | null; visibility?: MessageVisibility; fieldPath?: string | null; body: string },
+    @Body(new ZodValidationPipe(reviewCommentSchema)) body: z.infer<typeof reviewCommentSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    const isEditorial = actor.roles.some((r) =>
-      ['SUPER_ADMIN', 'CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'].includes(r),
-    );
-    if (!isEditorial) {
-      throw new ForbiddenException('Supervisory comments are restricted to authorized editorial and publisher staff.');
-    }
-    if (!body?.body || body.body.trim().length < 2) {
-      throw new BadRequestException('Comment text must be at least 2 characters.');
-    }
     const rev = await this.prisma.reviewRequest.findUnique({ where: { id }, select: { journalId: true } });
     if (!rev) throw new NotFoundException('Review request not found.');
-    if (!actor.roles.includes('SUPER_ADMIN')) {
-      assertJournalAccess(actor, rev.journalId);
-    }
+    assertJournalScope(actor, rev.journalId, JOURNAL_SCOPES.SUPERVISORY_READ);
     return this.supervisory.addComment(actor, {
       journalId: rev.journalId,
       reviewRequestId: id,
@@ -726,7 +770,7 @@ export class SupervisoryController {
       if (c.visibility === 'INTERNAL_SUPER_ADMIN') {
         throw new ForbiddenException('Not authorized.');
       }
-      assertJournalAccess(actor, c.journalId);
+      assertJournalScope(actor, c.journalId, JOURNAL_SCOPES.SUPERVISORY_READ);
     }
     const resolved = body?.resolved !== false;
     return this.prisma.reviewComment.update({
@@ -747,29 +791,15 @@ export class SupervisoryController {
     @Query('unresolvedOnly') unresolvedOnly?: string,
   ) {
     const isSuper = actor.roles.includes('SUPER_ADMIN');
-    const isEditorial = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD', 'JOURNAL_ADMIN'].includes(r),
-    );
-    if (!isSuper && !isEditorial) {
-      throw new ForbiddenException('Supervisory messaging is restricted to authorized editorial and publisher staff.');
-    }
     const where: Prisma.ReviewCommentWhereInput = {
+      ...this.readableJournals(actor, journalId),
       ...(unresolvedOnly === 'true' ? { isResolved: false } : {}),
     };
 
-    if (journalId) {
-      if (!isSuper) assertJournalAccess(actor, journalId);
-      where.journalId = journalId;
-    } else if (!isSuper) {
-      const assigned = actor.assignedJournalIds ?? [];
-      if (assigned.length === 0) return { data: [] };
-      where.journalId = { in: assigned };
-    }
-
     if (!isSuper) {
       where.visibility = { not: 'INTERNAL_SUPER_ADMIN' };
-    } else if (visibility && visibility !== 'ALL') {
-      where.visibility = visibility as MessageVisibility;
+    } else {
+      where.visibility = parseEnumFilter(MessageVisibility, visibility, 'visibility');
     }
 
     const rows = await this.prisma.reviewComment.findMany({
@@ -797,15 +827,7 @@ export class SupervisoryController {
     body: z.infer<typeof commentSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    const isEditorial = actor.roles.some((r) =>
-      ['SUPER_ADMIN', 'CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD', 'JOURNAL_ADMIN'].includes(r),
-    );
-    if (!isEditorial) {
-      throw new ForbiddenException('Supervisory messaging is restricted to authorized editorial and publisher staff.');
-    }
-    if (!actor.roles.includes('SUPER_ADMIN')) {
-      assertJournalAccess(actor, body.journalId);
-    }
+    assertJournalScope(actor, body.journalId, JOURNAL_SCOPES.SUPERVISORY_READ);
     return this.supervisory.addComment(actor, {
       journalId: body.journalId,
       reviewRequestId: body.reviewRequestId ?? null,
@@ -903,24 +925,10 @@ export class SupervisoryController {
     @Query('journalId') journalId?: string,
     @Query('resourceType') resourceType?: string,
   ) {
-    const isSuper = actor.roles.includes('SUPER_ADMIN');
-    const isEditorial = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD', 'JOURNAL_ADMIN'].includes(r),
-    );
-    if (!isSuper && !isEditorial) {
-      throw new ForbiddenException('Activity timeline is restricted to authorized editorial and publisher staff.');
-    }
     const where: Prisma.ResourceActivityEventWhereInput = {
-      ...(resourceType && resourceType !== 'ALL' ? { resourceType: resourceType as ReviewResourceType } : {}),
+      ...this.readableJournals(actor, journalId),
+      resourceType: parseEnumFilter(ReviewResourceType, resourceType, 'resource type'),
     };
-    if (journalId) {
-      if (!isSuper) assertJournalAccess(actor, journalId);
-      where.journalId = journalId;
-    } else if (!isSuper) {
-      const assigned = actor.assignedJournalIds ?? [];
-      if (assigned.length === 0) return { data: [] };
-      where.journalId = { in: assigned };
-    }
 
     const events = await this.prisma.resourceActivityEvent.findMany({
       where,
@@ -1173,23 +1181,10 @@ export class SupervisoryController {
   @Post('request-page-change')
   @UseGuards(SuperAdminGuard)
   async requestPageChange(
-    @Body()
-    body: {
-      journalId: string;
-      resourceType?: ReviewResourceType;
-      resourceId?: string | null;
-      title?: string | null;
-      summary: string;
-      fieldPath?: string | null;
-      priority?: ReviewPriority;
-      deadline?: string | null;
-    },
+    @Body(new ZodValidationPipe(changeRequestSchema)) body: z.infer<typeof changeRequestSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!body?.journalId || !body?.summary?.trim()) {
-      throw new BadRequestException('journalId and change instructions summary are required.');
-    }
     if (body.resourceType && ['VOLUME', 'ISSUE', 'ARTICLE'].includes(body.resourceType)) {
       throw new BadRequestException(
         'Use the dedicated Volumes & Articles review page (/platform-admin/publications) for volume, issue, or article approvals and change requests.',
@@ -1243,18 +1238,7 @@ export class SupervisoryController {
                 issueArticles: {
                   orderBy: { displayOrder: 'asc' },
                   include: {
-                    article: {
-                      include: {
-                        articleAuthors: {
-                          orderBy: { authorOrder: 'asc' },
-                          include: { author: { select: { fullName: true, affiliation: true } } },
-                        },
-                        articleFiles: {
-                          where: { isCurrent: true },
-                          include: { mediaFile: { select: { id: true, originalName: true, mimeType: true } } },
-                        },
-                      },
-                    },
+                    article: { select: PUBLICATION_ARTICLE_SELECT },
                   },
                 },
               },
@@ -1262,16 +1246,7 @@ export class SupervisoryController {
             articles: {
               where: { deletedAt: null },
               orderBy: { createdAt: 'desc' },
-              include: {
-                articleAuthors: {
-                  orderBy: { authorOrder: 'asc' },
-                  include: { author: { select: { fullName: true, affiliation: true } } },
-                },
-                articleFiles: {
-                  where: { isCurrent: true },
-                  include: { mediaFile: { select: { id: true, originalName: true, mimeType: true } } },
-                },
-              },
+              select: PUBLICATION_ARTICLE_SELECT,
             },
           },
         },
@@ -1283,7 +1258,7 @@ export class SupervisoryController {
         resourceType: { in: ['VOLUME', 'ISSUE', 'ARTICLE'] },
         ...(journalId ? { journalId } : {}),
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { createdAt: 'desc' },
       select: {
         id: true,
         referenceCode: true,
@@ -1333,28 +1308,12 @@ export class SupervisoryController {
       return approvalStatus === statusFilter;
     };
 
-    const serializeArticle = (a: {
-      id: string;
-      title: string;
-      slug: string;
-      abstract: string;
-      keywords: string[];
-      articleType: string;
-      doi: string | null;
-      pageRange: string | null;
-      status: string;
-      publicationDate: Date | null;
-      publishedAt: Date | null;
-      articleAuthors: Array<{ author: { fullName: string; affiliation: string | null } }>;
-      articleFiles: Array<{ role: string; mediaFile: { id: string; originalName: string; mimeType: string } }>;
-    }) => {
+    const serializeArticle = (a: PublicationArticle) => {
       const pdf = a.articleFiles.find((f) => f.role === 'MAIN_PDF') ?? a.articleFiles[0] ?? null;
       return {
         id: a.id,
         title: a.title,
         slug: a.slug,
-        abstract: a.abstract,
-        keywords: a.keywords,
         articleType: a.articleType,
         doi: a.doi,
         pageRange: a.pageRange,
@@ -1563,14 +1522,9 @@ export class SupervisoryController {
    */
   @Post('publications/submit-volume')
   async submitVolumeBundle(
-    @Body() body: { volumeId: string; changeSummary?: string | null },
+    @Body(new ZodValidationPipe(volumeBundleSchema)) body: z.infer<typeof volumeBundleSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-    if (!body?.volumeId) throw new BadRequestException('volumeId is required.');
-    const canSubmit = actor.roles.some((r) =>
-      ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'JOURNAL_ADMIN', 'SUPER_ADMIN'].includes(r),
-    );
-    if (!canSubmit) throw new ForbiddenException('Not authorized to submit volumes for approval.');
 
     const vol = await this.prisma.volume.findUnique({
       where: { id: body.volumeId },
@@ -1584,7 +1538,7 @@ export class SupervisoryController {
       },
     });
     if (!vol || !vol.journalId) throw new NotFoundException('Volume not found.');
-    assertJournalAccess(actor, vol.journalId);
+    assertJournalScope(actor, vol.journalId, JOURNAL_SCOPES.SUPERVISORY_SUBMIT);
 
     const summary = body.changeSummary?.trim() || `Volume ${vol.volumeNumber} (${vol.publicationYear}) submitted with issues and articles for approval.`;
     const volRes = await this.supervisory.submitForReview({
@@ -1639,72 +1593,17 @@ export class SupervisoryController {
   @Post('publications/decide')
   @UseGuards(SuperAdminGuard)
   async decidePublicationItem(
-    @Body()
-    body: {
-      resourceType: 'VOLUME' | 'ISSUE' | 'ARTICLE';
-      resourceId: string;
-      decision: 'APPROVE' | 'REQUEST_CHANGES';
-      reason?: string | null;
-    },
+    @Body(new ZodValidationPipe(publicationDecisionSchema)) body: z.infer<typeof publicationDecisionSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!body?.resourceType || !body?.resourceId || !['APPROVE', 'REQUEST_CHANGES'].includes(body.decision)) {
-      throw new BadRequestException('resourceType, resourceId, and decision (APPROVE | REQUEST_CHANGES) are required.');
-    }
     if (body.decision === 'REQUEST_CHANGES' && !body.reason?.trim()) {
       throw new BadRequestException('Please tell the Chief Editor what needs to be changed.');
     }
 
-    const { journalId, title, snapshot } = await this.supervisory.fetchResourceSnapshot(
-      body.resourceType,
-      body.resourceId,
-    );
-
-    let existing = await this.prisma.reviewRequest.findFirst({
-      where: { resourceType: body.resourceType, resourceId: body.resourceId },
-      orderBy: { updatedAt: 'desc' },
-    });
-
-    if (!existing) {
-      existing = await this.prisma.$transaction(async (tx) => {
-        const created = await tx.reviewRequest.create({
-          data: {
-            referenceCode: `PUB-${body.resourceType.slice(0, 3)}-${Math.floor(10000 + Math.random() * 90000)}`,
-            journalId,
-            resourceType: body.resourceType,
-            resourceId: body.resourceId,
-            resourceTitle: title,
-            currentVersion: 1,
-            submittedById: actor.id,
-            assignedSupervisorId: actor.id,
-            reviewMode: 'APPROVAL_REQUIRED',
-            status: 'PENDING_REVIEW',
-            priority: 'NORMAL',
-          },
-        });
-        await tx.reviewRequestVersion.create({
-          data: {
-            reviewRequestId: created.id,
-            versionNumber: 1,
-            snapshotJson: snapshot as Prisma.InputJsonValue,
-            changedFields: [],
-            changeSummary: 'Opened from Super Admin Publication Review.',
-            submittedById: actor.id,
-          },
-        });
-        return created;
-      });
-    } else if (body.decision === 'APPROVE' && existing.status === 'CHANGES_REQUESTED') {
-      // Allow direct publication approval from Review Publications screen after inspecting live content
-      await this.prisma.reviewRequest.update({
-        where: { id: existing.id },
-        data: { status: 'PENDING_REVIEW' },
-      });
-    }
-
+    const reviewId = await this.supervisory.preparePublicationReview(actor, body.resourceType, body.resourceId);
     const updated = await this.supervisory.applyDecision(
-      existing.id,
+      reviewId,
       actor,
       {
         decision: body.decision,
@@ -1722,11 +1621,10 @@ export class SupervisoryController {
   @Post('publications/approve-volume')
   @UseGuards(SuperAdminGuard)
   async approveVolumeBundle(
-    @Body() body: { volumeId: string; note?: string | null },
+    @Body(new ZodValidationPipe(volumeBundleSchema)) body: z.infer<typeof volumeBundleSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    if (!body?.volumeId) throw new BadRequestException('volumeId is required.');
     const vol = await this.prisma.volume.findUnique({
       where: { id: body.volumeId },
       include: {
@@ -1781,7 +1679,7 @@ export class SupervisoryController {
     const rows = await this.prisma.manuscript.findMany({
       where: {
         ...(journalId ? { journalId } : {}),
-        ...(status && status !== 'ALL' ? { status: status as never } : {}),
+        status: parseEnumFilter(ManuscriptStatus, status, 'manuscript status'),
         ...(q?.trim()
           ? {
               OR: [

@@ -14,12 +14,17 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { PERMISSIONS } from '@ijfma/shared-types';
+import type { z } from 'zod';
+import { safeInternalPathSchema } from '@ijfma/validation';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
 import { assertJournalSetupAccess, CsrfGuard, PermissionsGuard, SessionAuthGuard } from '../auth/guards';
 import { CurrentAdmin, type RequestAdminContext } from '../common/decorators';
+import { ZodValidationPipe } from '../common/http';
+import { emergencyReasonFrom } from '../common/journal-scope';
+import { createNavItemSchema, deleteNavItemSchema, footerConfigSchema, updateNavItemSchema } from './site-content.schemas';
+import { assertValidNavOrder, reorderNavigationSchema, type NavOrderItem } from './navigation-order';
 import { SupervisoryService } from '../supervisory/supervisory.service';
 
 const VALID_ITEM_TYPES = new Set(['HOME', 'SYSTEM_ROUTE', 'PAGE', 'DROPDOWN', 'EXTERNAL_URL']);
@@ -27,7 +32,7 @@ const VALID_ITEM_TYPES = new Set(['HOME', 'SYSTEM_ROUTE', 'PAGE', 'DROPDOWN', 'E
 function isSafeNavUrl(raw?: string | null): boolean {
   if (!raw) return true;
   const trimmed = raw.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (trimmed.startsWith('/')) return safeInternalPathSchema.safeParse(trimmed).success;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
@@ -45,6 +50,17 @@ export class JournalNavigationController {
     private readonly revalidation: RevalidationService,
     private readonly supervisory: SupervisoryService,
   ) {}
+
+  private async authorizeChange(
+    admin: RequestAdminContext,
+    journalId: string,
+    req: Request,
+    actionLabel: string,
+  ): Promise<void> {
+    assertJournalSetupAccess(admin, journalId);
+    this.supervisory.assertRoutineOrEmergency(admin, emergencyReasonFrom(req), actionLabel);
+    await this.supervisory.assertNotRestricted(admin, journalId, 'JOURNAL_NAVIGATION');
+  }
 
   private async ensureJournal(journalId: string) {
     const journal = await this.prisma.journal.findUnique({
@@ -115,12 +131,7 @@ export class JournalNavigationController {
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'modify journal navigation',
-    );
+    await this.authorizeChange(admin, journalId, req, 'modify journal navigation');
     const journal = await this.ensureJournal(journalId);
     const existingCount = await this.prisma.journalNavItem.count({ where: { journalId } });
     if (existingCount > 0) {
@@ -135,12 +146,7 @@ export class JournalNavigationController {
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'reset journal navigation',
-    );
+    await this.authorizeChange(admin, journalId, req, 'reset journal navigation');
     const journal = await this.ensureJournal(journalId);
     await this.prisma.journalNavItem.deleteMany({ where: { journalId } });
     return this.buildDefaultTree(journal, admin, req);
@@ -269,29 +275,13 @@ export class JournalNavigationController {
   @Post('navigation')
   async createItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
-    @Body()
-    body: {
-      label: string;
-      itemType?: string;
-      url?: string | null;
-      pageSlug?: string | null;
-      parentId?: string | null;
-      displayOrder?: number;
-      isVisible?: boolean;
-      openInNewTab?: boolean;
-    },
+    @Body(new ZodValidationPipe(createNavItemSchema)) body: z.infer<typeof createNavItemSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'create journal navigation items',
-    );
+    await this.authorizeChange(admin, journalId, req, 'create journal navigation items');
     const journal = await this.ensureJournal(journalId);
-    const label = (body.label || '').trim();
-    if (!label) throw new BadRequestException('Navigation label is required.');
+    const { label } = body;
 
     const itemType = VALID_ITEM_TYPES.has(body.itemType || '') ? String(body.itemType) : 'PAGE';
     if (!isSafeNavUrl(body.url)) {
@@ -337,33 +327,28 @@ export class JournalNavigationController {
   @Patch('navigation/reorder')
   async reorder(
     @Param('journalId', ParseUUIDPipe) journalId: string,
-    @Body() body: { items: Array<{ id: string; displayOrder: number; parentId?: string | null }> },
+    @Body(new ZodValidationPipe(reorderNavigationSchema)) body: { items: NavOrderItem[] },
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'reorder journal navigation',
-    );
+    await this.authorizeChange(admin, journalId, req, 'reorder journal navigation');
     const journal = await this.ensureJournal(journalId);
-    if (!Array.isArray(body?.items) || body.items.length === 0) {
-      throw new BadRequestException('Items array is required.');
-    }
-
-    for (const item of body.items) {
-      if (item.parentId !== undefined && (await this.wouldCreateCycle(journalId, item.id, item.parentId))) {
-        throw new BadRequestException('Cannot nest a navigation item inside itself or its descendant.');
-      }
-      await this.prisma.journalNavItem.updateMany({
-        where: { id: item.id, journalId },
-        data: {
-          displayOrder: item.displayOrder,
-          ...(item.parentId !== undefined ? { parentId: item.parentId || null } : {}),
-        },
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.journalNavItem.findMany({
+        where: { journalId },
+        select: { id: true, parentId: true },
       });
-    }
+      assertValidNavOrder(existing, body.items);
+      for (const item of body.items) {
+        await tx.journalNavItem.update({
+          where: { id: item.id },
+          data: {
+            displayOrder: item.displayOrder,
+            ...(item.parentId !== undefined ? { parentId: item.parentId } : {}),
+          },
+        });
+      }
+    });
 
     await this.audit.log({
       actorId: admin.id,
@@ -383,26 +368,11 @@ export class JournalNavigationController {
   async updateItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
-    @Body()
-    body: {
-      label?: string;
-      itemType?: string;
-      url?: string | null;
-      pageSlug?: string | null;
-      parentId?: string | null;
-      displayOrder?: number;
-      isVisible?: boolean;
-      openInNewTab?: boolean;
-    },
+    @Body(new ZodValidationPipe(updateNavItemSchema)) body: z.infer<typeof updateNavItemSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'update journal navigation',
-    );
+    await this.authorizeChange(admin, journalId, req, 'update journal navigation');
     const journal = await this.ensureJournal(journalId);
     const existing = await this.prisma.journalNavItem.findFirst({
       where: { id: itemId, journalId },
@@ -458,17 +428,11 @@ export class JournalNavigationController {
   async deleteItem(
     @Param('journalId', ParseUUIDPipe) journalId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
-    @Body()
-    body: { reassignToHeadingId?: string | null; unassignToDraft?: boolean } | undefined,
+    @Body(new ZodValidationPipe(deleteNavItemSchema)) body: z.infer<typeof deleteNavItemSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'delete journal navigation items',
-    );
+    await this.authorizeChange(admin, journalId, req, 'delete journal navigation items');
     const journal = await this.ensureJournal(journalId);
     const existing = await this.prisma.journalNavItem.findFirst({
       where: { id: itemId, journalId },
@@ -524,20 +488,11 @@ export class JournalNavigationController {
   @Put('footer-config')
   async saveFooterConfig(
     @Param('journalId', ParseUUIDPipe) journalId: string,
-    @Body()
-    body: {
-      copyrightText?: string | null;
-      customLinks?: Array<{ label: string; url: string; openInNewTab?: boolean }>;
-    },
+    @Body(new ZodValidationPipe(footerConfigSchema)) body: z.infer<typeof footerConfigSchema>,
     @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
-    assertJournalSetupAccess(admin, journalId);
-    this.supervisory.assertRoutineOrEmergency(
-      admin,
-      req.headers['x-emergency-intervention'] as string | undefined,
-      'update journal footer configuration',
-    );
+    await this.authorizeChange(admin, journalId, req, 'update journal footer configuration');
     const journal = await this.ensureJournal(journalId);
     const safeLinks = Array.isArray(body.customLinks)
       ? body.customLinks

@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import QRCode from 'qrcode';
 import {
   Copy,
@@ -17,6 +18,7 @@ import type { SessionSummary } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
 import { useAuth } from '@/components/AuthContext';
 import { OtpInput } from '@/components/OtpInput';
+import { StepUpField, stepUpPayload, type StepUpMethod } from '@/components/StepUpField';
 import { apiRequest, ApiError, formatDateTime } from '@/lib/api';
 
 interface MfaStatus {
@@ -50,9 +52,31 @@ interface DeviceItem {
 
 type TabKey = 'mfa' | 'password' | 'sessions' | 'activity';
 
+const TAB_KEYS: readonly TabKey[] = ['mfa', 'password', 'sessions', 'activity'];
+
+function toTabKey(value: string | null): TabKey {
+  return TAB_KEYS.find((key) => key === value) ?? 'mfa';
+}
+
 export default function AccountSecurityPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm text-ink-muted">Loading account…</div>}>
+      <AccountSecurity />
+    </Suspense>
+  );
+}
+
+function AccountSecurity() {
   const { user, refresh } = useAuth();
-  const [tab, setTab] = useState<TabKey>('mfa');
+  const requestedTab = useSearchParams().get('tab');
+  const [tab, setTab] = useState<TabKey>(toTabKey(requestedTab));
+  useEffect(() => setTab(toTabKey(requestedTab)), [requestedTab]);
+
+  const isPasswordless = user?.authenticationPolicy === 'EMAIL_OTP_ONLY';
+  const stepUpMethod: StepUpMethod = isPasswordless ? 'totp' : 'password';
+  const mustChangePassword = Boolean(user?.mustChangePassword);
+  const mustEnrolMfa = Boolean(user?.requireMfaReenroll);
+  const isRestricted = mustChangePassword || mustEnrolMfa;
 
   const [mfa, setMfa] = useState<MfaStatus | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -67,31 +91,32 @@ export default function AccountSecurityPage() {
   // TOTP enrollment
   const [setupData, setSetupData] = useState<{ secret: string; otpAuthUri: string; qrDataUrl?: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
-  const [disablePassword, setDisablePassword] = useState('');
+  const [disableProof, setDisableProof] = useState('');
 
   // Recovery codes
-  const [regenPassword, setRegenPassword] = useState('');
+  const [regenProof, setRegenProof] = useState('');
   const [newRecoveryCodes, setNewRecoveryCodes] = useState<string[] | null>(null);
 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    try {
-      const [mfaRes, sessRes, devRes, actRes] = await Promise.all([
-        apiRequest<MfaStatus>('/auth/mfa/status'),
-        apiRequest<{ data: SessionSummary[] }>('/auth/sessions'),
-        apiRequest<{ data: DeviceItem[] }>('/auth/security/devices'),
-        apiRequest<{ data: SecurityEvent[] }>('/auth/security/activity'),
-      ]);
-      setMfa(mfaRes);
-      setSessions(sessRes.data);
-      setDevices(devRes.data);
-      setActivity(actRes.data);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load security details');
+    const [mfaRes, sessRes, devRes, actRes] = await Promise.allSettled([
+      apiRequest<MfaStatus>('/auth/mfa/status'),
+      apiRequest<{ data: SessionSummary[] }>('/auth/sessions'),
+      apiRequest<{ data: DeviceItem[] }>('/auth/security/devices'),
+      apiRequest<{ data: SecurityEvent[] }>('/auth/security/activity'),
+    ]);
+    if (mfaRes.status === 'fulfilled') setMfa(mfaRes.value);
+    if (sessRes.status === 'fulfilled') setSessions(sessRes.value.data);
+    if (devRes.status === 'fulfilled') setDevices(devRes.value.data);
+    if (actRes.status === 'fulfilled') setActivity(actRes.value.data);
+    const failure = [mfaRes, sessRes, devRes, actRes].find((res) => res.status === 'rejected');
+    // Until the required step is done the API refuses everything else on purpose.
+    if (failure && !isRestricted) {
+      setError(failure.reason instanceof ApiError ? failure.reason.message : 'Unable to load security details');
     }
-  }, []);
+  }, [isRestricted]);
 
   useEffect(() => {
     void loadAll();
@@ -114,7 +139,7 @@ export default function AccountSecurityPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      await loadAll();
+      await Promise.all([refresh(), loadAll()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Password change failed');
     }
@@ -162,9 +187,9 @@ export default function AccountSecurityPage() {
     try {
       await apiRequest('/auth/mfa/disable', {
         method: 'POST',
-        body: JSON.stringify({ currentPassword: disablePassword }),
+        body: JSON.stringify(stepUpPayload(stepUpMethod, disableProof)),
       });
-      setDisablePassword('');
+      setDisableProof('');
       setMessage('Authenticator app disabled.');
       await Promise.all([refresh(), loadAll()]);
     } catch (err) {
@@ -187,6 +212,9 @@ export default function AccountSecurityPage() {
     }
   }
 
+  // A passwordless account without an authenticator app has nothing further to prove beyond its email sign-in.
+  const needsRegenProof = !isPasswordless || Boolean(mfa?.totpEnabled);
+
   async function handleRegenerateCodes(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -194,10 +222,10 @@ export default function AccountSecurityPage() {
     try {
       const res = await apiRequest<{ recoveryCodes: string[] }>(
         '/auth/security/recovery-codes/regenerate',
-        { method: 'POST', body: JSON.stringify({ currentPassword: regenPassword }) },
+        { method: 'POST', body: JSON.stringify(needsRegenProof ? stepUpPayload(stepUpMethod, regenProof) : {}) },
       );
       setNewRecoveryCodes(res.recoveryCodes);
-      setRegenPassword('');
+      setRegenProof('');
       setMessage('New backup recovery codes generated. Save them securely — they are only shown once.');
       await loadAll();
     } catch (err) {
@@ -240,6 +268,14 @@ export default function AccountSecurityPage() {
       {message && (
         <div role="status" className="mb-4 rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
           {message}
+        </div>
+      )}
+
+      {isRestricted && (
+        <div role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          {mustChangePassword
+            ? 'Please replace your temporary password. The rest of the dashboard opens as soon as you do.'
+            : 'Please set up your authenticator app again. The rest of the dashboard opens as soon as you do.'}
         </div>
       )}
 
@@ -352,7 +388,7 @@ export default function AccountSecurityPage() {
                 </strong>
               </p>
 
-              {!mfa?.totpEnabled && !setupData && mfa?.allowTotp && (
+              {(!mfa?.totpEnabled || mustEnrolMfa) && !setupData && mfa?.allowTotp && (
                 <button
                   type="button"
                   onClick={() => void startTotp()}
@@ -419,14 +455,8 @@ export default function AccountSecurityPage() {
                     {mfa.preferredMfaMethod === 'TOTP' ? 'Default Method' : 'Set as Default Method'}
                   </button>
                   <form onSubmit={handleDisableTotp} className="space-y-2 border-t border-border-hairline pt-3">
-                    <label className="block text-xs font-semibold">Confirm password to remove authenticator app</label>
-                    <input
-                      required
-                      type="password"
-                      value={disablePassword}
-                      onChange={(e) => setDisablePassword(e.target.value)}
-                      className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
-                    />
+                    <p className="text-xs text-ink-muted">Confirm it is you to remove the authenticator app.</p>
+                    <StepUpField method={stepUpMethod} value={disableProof} onChange={setDisableProof} />
                     <button type="submit" className="rounded border border-red-300 px-3.5 py-1.5 text-xs font-semibold text-red-700">
                       Disable Authenticator App
                     </button>
@@ -447,16 +477,11 @@ export default function AccountSecurityPage() {
               Generating a new batch invalidates all previous recovery codes.
             </p>
             <form onSubmit={handleRegenerateCodes} className="mt-3 flex flex-wrap items-end gap-3">
-              <div className="min-w-[220px] flex-1 max-w-xs">
-                <label className="block text-xs font-semibold">Current Password</label>
-                <input
-                  required
-                  type="password"
-                  value={regenPassword}
-                  onChange={(e) => setRegenPassword(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
+              {needsRegenProof && (
+                <div className="min-w-[220px] flex-1 max-w-xs">
+                  <StepUpField method={stepUpMethod} value={regenProof} onChange={setRegenProof} />
+                </div>
+              )}
               <button type="submit" className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white">
                 Generate New Codes
               </button>
@@ -465,7 +490,13 @@ export default function AccountSecurityPage() {
         </div>
       )}
 
-      {tab === 'password' && (
+      {tab === 'password' && isPasswordless && (
+        <p className="max-w-lg rounded border border-border-hairline bg-white p-6 text-sm text-ink-muted">
+          This account signs in with one-time codes sent by email and has no password to change.
+        </p>
+      )}
+
+      {tab === 'password' && !isPasswordless && (
         <form onSubmit={handleChangePassword} className="max-w-lg space-y-4 rounded border border-border-hairline bg-white p-6">
           <h2 className="border-b border-border-hairline pb-2 text-sm font-bold text-navy-900">
             Change Password

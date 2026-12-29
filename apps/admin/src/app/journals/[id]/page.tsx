@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Download, ExternalLink, Save, Trash2, Upload } from 'lucide-react';
@@ -9,7 +9,7 @@ import { DashboardShell } from '@/components/DashboardShell';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
 import { useJournal } from '@/components/JournalContext';
-import { apiRequest, ApiError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
 import { JournalPagesManager, type JournalPageRecord } from '@/components/JournalPagesManager';
 import { JournalNavigationBuilder } from '@/components/JournalNavigationBuilder';
 
@@ -17,6 +17,11 @@ type JournalPageItem = JournalPageRecord;
 
 export default function EditJournalPage() {
   const { id } = useParams<{ id: string }>();
+  // A fresh editor per journal, so nothing typed or still loading for one can end up in another.
+  return <JournalEditor key={id} id={id} />;
+}
+
+function JournalEditor({ id }: { id: string }) {
   const { user, hasPermission } = useAuth();
   const isSuperOnly = Boolean(
     user?.roles.includes('SUPER_ADMIN') &&
@@ -37,15 +42,14 @@ export default function EditJournalPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  async function load() {
-    setLoading(true);
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
       const [data, pageRes, navRes, volRes, issRes] = await Promise.all([
-        apiRequest<Record<string, any>>(`/admin/journals/${id}`),
-        apiRequest<{ data: JournalPageItem[] }>(`/admin/journals/${id}/pages`),
-        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null; itemType: string; pageSlug: string | null }> }>(`/admin/journals/${id}/navigation`),
-        apiRequest<{ data: any[] }>(`/admin/volumes?journalId=${id}`),
-        apiRequest<{ data: any[] }>(`/admin/issues?journalId=${id}`),
+        apiRequest<Record<string, any>>(`/admin/journals/${id}`, { signal }),
+        apiRequest<{ data: JournalPageItem[] }>(`/admin/journals/${id}/pages`, { signal }),
+        apiRequest<{ data: Array<{ id: string; label: string; parentId: string | null; itemType: string; pageSlug: string | null }> }>(`/admin/journals/${id}/navigation`, { signal }),
+        apiRequest<{ data: any[] }>(`/admin/volumes?journalId=${id}`, { signal }),
+        apiRequest<{ data: any[] }>(`/admin/issues?journalId=${id}`, { signal }),
       ]);
       setForm(data);
       if (data?.slug) setSelectedJournalSlug(data.slug);
@@ -63,16 +67,21 @@ export default function EditJournalPage() {
       setNavMenuMap(nextNavMap);
       setVolumes(volRes.data);
       setIssues(issRes.data);
+      setLoading(false);
     } catch (err) {
+      if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : 'Failed to load journal');
-    } finally {
       setLoading(false);
     }
-  }
+  }, [id, setSelectedJournalSlug]);
 
+  // The loading screen is only for opening a journal: showing it after a save would close the open editor.
   useEffect(() => {
-    void load();
-  }, [id]);
+    const controller = new AbortController();
+    setLoading(true);
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   function set(key: string, value: unknown) {
     setForm((p) => ({ ...p, [key]: value }));
@@ -85,7 +94,7 @@ export default function EditJournalPage() {
     setError(null);
     setSuccess(null);
     try {
-      const up = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image' });
+      const up = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image', journalId: id });
       setForm((p) => ({ ...p, coverImageId: up.id, coverImageUrl: up.url }));
       setSuccess('Journal cover uploaded. Click "Save Journal Changes" to apply.');
     } catch (err) {

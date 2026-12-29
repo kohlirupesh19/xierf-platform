@@ -41,6 +41,7 @@ import {
 import { PERMISSIONS, type PermissionCode, type WorkspaceOption } from '@ijfma/shared-types';
 import { apiRequest, WEBSITE_URL } from '@/lib/api';
 import { useAuth } from './AuthContext';
+import { InternalLink } from './InternalLink';
 import { JournalSelector } from './JournalSelector';
 import { getPortalMode, isDevAuthDisabledClient, PORTAL_URLS } from '@/lib/portal-mode';
 
@@ -335,13 +336,14 @@ export function DashboardShell({
     }
   }, []);
 
+  const userId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     void apiRequest<{ workspaces: WorkspaceOption[] }>('/auth/workspaces')
       .then((res) => setWorkspaces(res.workspaces))
       .catch(() => undefined);
     void loadNotifications();
-  }, [user, loadNotifications]);
+  }, [userId, loadNotifications]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -355,7 +357,7 @@ export function DashboardShell({
 
   const markRead = async (id: string) => {
     try {
-      await apiRequest(`/auth/notifications/${id}/read`, { method: 'PATCH' });
+      await apiRequest(`/auth/notifications/${id}/read`, { method: 'POST' });
       setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
       setUnreadCount((c) => Math.max(0, c - 1));
     } catch {
@@ -391,7 +393,7 @@ export function DashboardShell({
 
   const primaryRoleLabel = user.roles[0]?.replace(/_/g, ' ') || 'User';
   const showJournalSelector =
-    /^\/(journals|volumes|issues|articles|editorial-board|special-issues|calls-for-papers|settings)(\/|$)/.test(
+    /^\/(journals|volumes|issues|articles|editorial-board|special-issues|calls-for-papers|media|settings)(\/|$)/.test(
       pathname,
     );
 
@@ -698,18 +700,16 @@ export function DashboardShell({
                           )}
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-600">{n.message}</p>
-                        {n.linkUrl && (
-                          <Link
-                            href={n.linkUrl}
-                            onClick={() => {
-                              setNotifOpen(false);
-                              if (!n.isRead) void markRead(n.id);
-                            }}
-                            className="mt-1 inline-block text-[11px] font-semibold text-navy-900 hover:underline"
-                          >
-                            Open →
-                          </Link>
-                        )}
+                        <InternalLink
+                          href={n.linkUrl}
+                          onClick={() => {
+                            setNotifOpen(false);
+                            if (!n.isRead) void markRead(n.id);
+                          }}
+                          className="mt-1 inline-block text-[11px] font-semibold text-navy-900 hover:underline"
+                        >
+                          Open →
+                        </InternalLink>
                       </div>
                     ))}
                     {notifications.length === 0 && (

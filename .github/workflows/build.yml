@@ -3,7 +3,43 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: xierf_test
+          POSTGRES_DB: xierf_test
+          # Disposable database, reachable only from this runner.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U xierf_test -d xierf_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://xierf_test@127.0.0.1:5432/xierf_test?schema=public
+      TEST_DATABASE_URL: postgresql://xierf_test@127.0.0.1:5432/xierf_test?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          runtime: node@22
+          cache: true
+          install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run prisma:generate
+      - run: pnpm run build:packages
+      - run: pnpm run typecheck
+      - run: pnpm run prisma:deploy
+      - run: pnpm run prisma:seed
+      - run: pnpm run test
   build:
+    needs: verify
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     env:
@@ -12,13 +48,14 @@ jobs:
       NEXT_PUBLIC_WEBSITE_URL: https://xierf.org
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run prisma:generate
-      - run: npm run build
+          runtime: node@22
+          cache: true
+          install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run prisma:generate
+      - run: pnpm run build
       - run: tar -czf "$RUNNER_TEMP/xierf-release.tar.gz" --exclude=.git --exclude=apps/website/.next/cache --exclude=apps/admin/.next/cache .
       - uses: actions/upload-artifact@v4
         with:

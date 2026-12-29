@@ -1,4 +1,5 @@
 import {
+  ArgumentMetadata,
   ArgumentsHost,
   BadRequestException,
   Catch,
@@ -14,7 +15,9 @@ import { ZodSchema, ZodError } from 'zod';
 export class ZodValidationPipe implements PipeTransform {
   constructor(private readonly schema: ZodSchema) {}
 
-  transform(value: unknown) {
+  transform(value: unknown, metadata?: ArgumentMetadata) {
+    // With @UsePipes, Nest also passes @CurrentAdmin() through here. The schema describes the request body only.
+    if (metadata?.type === 'custom') return value;
     const result = this.schema.safeParse(value);
     if (!result.success) {
       throw new BadRequestException({
@@ -26,8 +29,11 @@ export class ZodValidationPipe implements PipeTransform {
   }
 }
 
+/** Enough to fix a form; a hostile request could otherwise turn into an answer of many megabytes. */
+const MAX_REPORTED_ISSUES = 20;
+
 export function formatZodError(error: ZodError): Array<{ path: string; message: string }> {
-  return error.issues.map((issue) => ({
+  return error.issues.slice(0, MAX_REPORTED_ISSUES).map((issue) => ({
     path: issue.path.join('.'),
     message: issue.message,
   }));
@@ -44,6 +50,13 @@ export function validateWithZod<T>(schema: ZodSchema<T>, value: unknown): T {
   return result.data;
 }
 
+/** Errors raised by Express middleware, such as a request body that is too large. */
+function clientErrorStatus(exception: unknown): number | null {
+  if (!(exception instanceof Error) || !('status' in exception)) return null;
+  const { status } = exception;
+  return typeof status === 'number' && status >= 400 && status < 500 ? status : null;
+}
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
@@ -56,6 +69,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let message = 'An unexpected error occurred';
     let errors: unknown = undefined;
 
+    const middlewareStatus = clientErrorStatus(exception);
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
@@ -71,6 +85,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
               : message;
         errors = record.errors;
       }
+    } else if (middlewareStatus !== null) {
+      status = middlewareStatus;
+      message = middlewareStatus === 413 ? 'The request is too large.' : 'The request could not be read.';
     } else if (
       exception &&
       typeof exception === 'object' &&

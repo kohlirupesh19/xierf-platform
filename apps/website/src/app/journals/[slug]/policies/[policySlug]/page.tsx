@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { getJournalPolicyPage, getPublicJournal } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { safeHttpUrl } from '@/lib/urls';
 import { JournalSubNav } from '@/components/JournalSubNav';
 
 export const dynamic = 'force-dynamic';
@@ -18,10 +19,11 @@ export async function generateMetadata({
     getJournalPolicyPage(slug, policySlug),
   ]);
   if (!journal || !page) return { title: 'Page Not Found' };
+  const canonical = safeHttpUrl(page.canonicalUrl);
   return {
     title: page.seoTitle || `${page.title} — ${journal.acronym}`,
     description: page.seoDescription || page.summary || `${page.title} for ${journal.name}.`,
-    alternates: page.canonicalUrl ? { canonical: page.canonicalUrl } : undefined,
+    alternates: canonical ? { canonical } : undefined,
   };
 }
 

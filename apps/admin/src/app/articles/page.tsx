@@ -14,7 +14,8 @@ import { DashboardShell } from '@/components/DashboardShell';
 import { useJournal } from '@/components/JournalContext';
 import { useAuth } from '@/components/AuthContext';
 import { StatusBadge } from '@/components/StatusBadge';
-import { apiRequest, formatDateTime } from '@/lib/api';
+import { apiRequest, ApiError, formatDateTime, isAbortError } from '@/lib/api';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 
 interface ArticleRow {
   id: string;
@@ -45,22 +46,31 @@ export default function ArticlesPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  const [error, setError] = useState<string | null>(null);
+  const debouncedQuery = useDebouncedValue(q.trim());
+
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const sp = new URLSearchParams();
       if (selectedJournalId) sp.set('journalId', selectedJournalId);
-      if (q.trim()) sp.set('q', q.trim());
+      if (debouncedQuery) sp.set('q', debouncedQuery);
       if (statusFilter) sp.set('status', statusFilter);
-      const res = await apiRequest<{ data: ArticleRow[] }>(`/admin/articles?${sp.toString()}`);
+      const res = await apiRequest<{ data: ArticleRow[] }>(`/admin/articles?${sp.toString()}`, { signal });
       setRows(res.data);
+      setError(null);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err.message : 'Failed to load articles.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [q, statusFilter, selectedJournalId]);
+  }, [debouncedQuery, statusFilter, selectedJournalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const columns = useMemo(
@@ -155,6 +165,7 @@ export default function ArticlesPage() {
           Supervisory mode: Routine article creation and editing belong to each journal&apos;s Chief Editor and Editors. Inspect articles here or review &amp; approve them in <strong>Volumes &amp; Articles</strong>.
         </div>
       )}
+      {error && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded border border-border-hairline bg-white p-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />

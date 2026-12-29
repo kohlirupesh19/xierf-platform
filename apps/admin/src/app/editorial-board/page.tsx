@@ -6,7 +6,7 @@ import { EDITORIAL_ROLE_LABELS, type EditorialRole } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
 import { useJournal } from '@/components/JournalContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { apiRequest, ApiError, uploadMediaFile } from '@/lib/api';
+import { apiRequest, ApiError, isAbortError, uploadMediaFile } from '@/lib/api';
 
 interface Member {
   id: string;
@@ -25,6 +25,7 @@ interface Member {
   role: EditorialRole;
   displayOrder: number;
   isActive: boolean;
+  isPublished: boolean;
 }
 
 export default function EditorialBoardPage() {
@@ -51,20 +52,27 @@ export default function EditorialBoardPage() {
   const [photoFileId, setPhotoFileId] = useState<string | null>(null);
   const [displayOrder, setDisplayOrder] = useState('0');
   const [isActive, setIsActive] = useState(true);
+  const [isPublished, setIsPublished] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const qs = selectedJournalId ? `?journalId=${encodeURIComponent(selectedJournalId)}` : '';
-      const res = await apiRequest<{ data: Member[] }>(`/admin/editorial-board${qs}`);
+      const res = await apiRequest<{ data: Member[] }>(`/admin/editorial-board${qs}`, { signal });
       setMembers(res.data);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err.message : 'Board members could not be loaded.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [selectedJournalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    setFormOpen(false);
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   function openNew() {
@@ -83,6 +91,7 @@ export default function EditorialBoardPage() {
     setPhotoFileId(null);
     setDisplayOrder(String(members.length));
     setIsActive(true);
+    setIsPublished(false);
     setFormOpen(true);
   }
 
@@ -102,6 +111,7 @@ export default function EditorialBoardPage() {
     setPhotoFileId(m.photoFileId);
     setDisplayOrder(String(m.displayOrder));
     setIsActive(m.isActive);
+    setIsPublished(m.isPublished);
     setFormOpen(true);
   }
 
@@ -109,7 +119,7 @@ export default function EditorialBoardPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const up = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image' });
+      const up = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'image', journalId: selectedJournalId });
       setPhotoFileId(up.id);
       setSuccess('Profile photo uploaded.');
     } catch (err) {
@@ -136,13 +146,27 @@ export default function EditorialBoardPage() {
       photoFileId,
       displayOrder: Number(displayOrder) || 0,
       isActive,
+      // On a journal's board the appointment decides; the profile's own flag covers the publisher-wide page.
+      ...(editing && selectedJournalId ? {} : { isPublished }),
     };
+    const saveAppointment = (memberId: string) =>
+      apiRequest('/admin/editorial-board/assignments', {
+        method: 'POST',
+        body: JSON.stringify({
+          journalId: selectedJournalId,
+          memberId,
+          role,
+          displayOrder: Number(displayOrder) || 0,
+          isPublished,
+        }),
+      });
     try {
       if (editing) {
         await apiRequest(`/admin/editorial-board/${editing.id}`, {
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
+        if (selectedJournalId) await saveAppointment(editing.id);
         setSuccess('Editorial member updated.');
       } else {
         const created = await apiRequest<{ id: string }>('/admin/editorial-board', {
@@ -150,16 +174,7 @@ export default function EditorialBoardPage() {
           body: JSON.stringify(payload),
         });
         if (selectedJournalId && created?.id) {
-          await apiRequest('/admin/editorial-board/assignments', {
-            method: 'POST',
-            body: JSON.stringify({
-              journalId: selectedJournalId,
-              memberId: created.id,
-              role,
-              displayOrder: Number(displayOrder) || 0,
-              isPublished: isActive,
-            }),
-          });
+          await saveAppointment(created.id);
         }
         setSuccess(
           selectedJournal
@@ -268,7 +283,11 @@ export default function EditorialBoardPage() {
               </label>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-                Active (visible on public website)
+                Active member
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={isPublished} onChange={(e) => setIsPublished(e.target.checked)} />
+                Show on the public website
               </label>
             </div>
           </div>
@@ -287,7 +306,7 @@ export default function EditorialBoardPage() {
               <th className="px-4 py-3 font-semibold">Role</th>
               <th className="px-4 py-3 font-semibold">Institution</th>
               <th className="px-4 py-3 font-semibold">Order</th>
-              <th className="px-4 py-3 font-semibold">Active</th>
+              <th className="px-4 py-3 font-semibold">Public website</th>
               <th className="px-4 py-3 text-right font-semibold">Actions</th>
             </tr>
           </thead>
@@ -303,7 +322,7 @@ export default function EditorialBoardPage() {
                   <td className="px-4 py-3 text-xs">{EDITORIAL_ROLE_LABELS[m.role]}</td>
                   <td className="px-4 py-3 text-xs text-ink-muted">{[m.institution, m.country].filter(Boolean).join(', ') || '—'}</td>
                   <td className="px-4 py-3 text-xs">{m.displayOrder}</td>
-                  <td className="px-4 py-3 text-xs">{m.isActive ? 'Yes' : 'Hidden'}</td>
+                  <td className="px-4 py-3 text-xs">{!m.isActive ? 'Inactive' : m.isPublished ? 'Shown' : 'Hidden'}</td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex gap-2">
                       <button type="button" onClick={() => openEdit(m)} className="rounded border border-border-hairline p-1.5"><Pencil className="h-3.5 w-3.5" /></button>

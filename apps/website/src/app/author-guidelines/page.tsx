@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ArrowRight, ExternalLink } from 'lucide-react';
 import { ARTICLE_TYPE_DESCRIPTIONS } from '@ijfma/shared-types';
-import { getJournalSettings, getPolicyPage, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, getPolicyPage, listMainWebsitePolicies } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
@@ -15,7 +15,7 @@ export const metadata = {
 export default async function AuthorGuidelinesPage() {
   const [settings, pages, page] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
     getPolicyPage('author-guidelines'),
   ]);
 

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -6,6 +7,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -25,7 +27,16 @@ import { ZodValidationPipe } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
-import { assertJournalAccess } from '../auth/guards';
+import {
+  JOURNAL_SCOPES,
+  assertJournalScope,
+  assertJournalUnchanged,
+  emergencyReasonFrom,
+  journalScopeWhere,
+  resolveOwnedJournalId,
+} from '../common/journal-scope';
+import { assertLinkablePublicMedia } from '../common/media-ownership';
+import { assertPublishOnly } from '../supervisory/approval-snapshot';
 import { SupervisoryService } from '../supervisory/supervisory.service';
 
 @Controller('admin/volumes')
@@ -43,10 +54,10 @@ export class VolumesController {
   }
 
   @Get()
-  async list(@Query('journalId') journalId?: string) {
+  async list(@CurrentAdmin() actor: RequestAdminContext, @Query('journalId') journalId?: string) {
     const base = this.getApiBaseUrl();
     const volumes = await this.prisma.volume.findMany({
-      where: journalId ? { journalId } : undefined,
+      where: journalScopeWhere(actor, JOURNAL_SCOPES.VOLUMES_ISSUES, journalId),
       orderBy: [{ publicationYear: 'desc' }, { volumeNumber: 'desc' }],
       include: {
         journal: { select: { id: true, name: true, acronym: true, slug: true } },
@@ -74,7 +85,7 @@ export class VolumesController {
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string) {
+  async getOne(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() actor: RequestAdminContext) {
     const base = this.getApiBaseUrl();
     const v = await this.prisma.volume.findUnique({
       where: { id },
@@ -86,6 +97,7 @@ export class VolumesController {
       },
     });
     if (!v) throw new NotFoundException('Volume not found');
+    assertJournalScope(actor, v.journalId, JOURNAL_SCOPES.VOLUMES_ISSUES);
     return {
       ...v,
       coverImageUrl: buildPublicMediaUrl(base, v.coverImageId),
@@ -116,15 +128,20 @@ export class VolumesController {
   ) {
     const emergency = this.supervisory.assertRoutineOrEmergency(
       actor,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'create a volume',
     );
-    if (body.journalId) assertJournalAccess(actor, body.journalId);
+    const journalId = resolveOwnedJournalId(actor, JOURNAL_SCOPES.VOLUMES_ISSUES, body.journalId);
+    await this.supervisory.assertNotRestricted(actor, journalId, 'VOLUME');
+    if (body.status !== 'DRAFT') {
+      throw new BadRequestException('Create the volume as a draft, then activate it once it is approved.');
+    }
+    await assertLinkablePublicMedia(this.prisma, body.coverImageId, { journalIds: [journalId], kind: 'image' });
     const dup = await this.prisma.volume.findFirst({
       where: {
         volumeNumber: body.volumeNumber,
         publicationYear: body.publicationYear,
-        ...(body.journalId ? { journalId: body.journalId } : {}),
+        journalId,
       },
     });
     if (dup) {
@@ -135,7 +152,7 @@ export class VolumesController {
 
     const created = await this.prisma.volume.create({
       data: {
-        journalId: body.journalId ?? null,
+        journalId,
         volumeNumber: body.volumeNumber,
         publicationYear: body.publicationYear,
         title: body.title ?? null,
@@ -177,7 +194,7 @@ export class VolumesController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateVolumeSchema))
     body: Record<string, unknown>,
     @CurrentAdmin() actor: RequestAdminContext,
@@ -187,25 +204,44 @@ export class VolumesController {
     if (!existing) throw new NotFoundException('Volume not found');
     this.supervisory.assertRoutineOrEmergency(
       actor,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      emergencyReasonFrom(req),
       'modify a volume',
     );
-    if (existing.journalId) assertJournalAccess(actor, existing.journalId);
+    assertJournalScope(actor, existing.journalId, JOURNAL_SCOPES.VOLUMES_ISSUES);
+    assertJournalUnchanged(existing.journalId, body.journalId);
+    await this.supervisory.assertNotRestricted(actor, existing.journalId, 'VOLUME');
+    if (body.coverImageId !== undefined && body.coverImageId !== existing.coverImageId) {
+      await assertLinkablePublicMedia(this.prisma, body.coverImageId as string | null, {
+        journalIds: existing.journalId ? [existing.journalId] : null,
+        kind: 'image',
+      });
+    }
 
     if (body.status === 'ACTIVE' && existing.status !== 'ACTIVE') {
+      assertPublishOnly(existing, body);
       await this.supervisory.assertApprovedForPublish(
         actor,
         existing.journalId,
         'VOLUME',
         id,
-        req.headers['x-emergency-intervention'] as string | undefined,
+        emergencyReasonFrom(req),
       );
+    }
+
+    const adoptedJournalId = existing.journalId ? null : ((body.journalId as string | null | undefined) ?? null);
+    if (adoptedJournalId) {
+      // Bring the legacy volume's contents along so they do not stay outside every journal.
+      const orphaned = { volumeId: id, journalId: null };
+      await this.prisma.$transaction([
+        this.prisma.volume.update({ where: { id }, data: { journalId: adoptedJournalId } }),
+        this.prisma.issue.updateMany({ where: orphaned, data: { journalId: adoptedJournalId } }),
+        this.prisma.article.updateMany({ where: orphaned, data: { journalId: adoptedJournalId } }),
+      ]);
     }
 
     const updated = await this.prisma.volume.update({
       where: { id },
       data: {
-        ...(body.journalId !== undefined ? { journalId: body.journalId as string | null } : {}),
         ...(body.volumeNumber !== undefined ? { volumeNumber: body.volumeNumber as number } : {}),
         ...(body.publicationYear !== undefined ? { publicationYear: body.publicationYear as number } : {}),
         ...(body.title !== undefined ? { title: body.title as string | null } : {}),
@@ -246,16 +282,26 @@ export class VolumesController {
       action: 'volume.updated',
       summary: `Updated volume fields: ${Object.keys(body).join(', ')}`,
     });
+    await this.supervisory.reviewLiveChange(
+      actor,
+      { journalId: updated.journalId, type: 'VOLUME', id, isLive: updated.status === 'ACTIVE' },
+      'Edited while active.',
+    );
 
     return updated;
   }
 
   @Post(':id/archive')
   async archive(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const existing = await this.prisma.volume.findUnique({ where: { id }, select: { journalId: true } });
+    if (!existing) throw new NotFoundException('Volume not found');
+    assertJournalScope(actor, existing.journalId, JOURNAL_SCOPES.VOLUMES_ISSUES);
+    await this.supervisory.assertNotRestricted(actor, existing.journalId, 'VOLUME');
+
     const updated = await this.prisma.volume.update({
       where: { id },
       data: { status: 'ARCHIVED', archivedAt: new Date() },
@@ -274,7 +320,7 @@ export class VolumesController {
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
@@ -283,6 +329,8 @@ export class VolumesController {
       include: { _count: { select: { issues: true, articles: true } } },
     });
     if (!existing) throw new NotFoundException('Volume not found');
+    assertJournalScope(actor, existing.journalId, JOURNAL_SCOPES.VOLUMES_ISSUES);
+    await this.supervisory.assertNotRestricted(actor, existing.journalId, 'VOLUME');
     if (existing._count.issues > 0 || existing._count.articles > 0) {
       throw new ConflictException(
         'Cannot delete a volume that contains issues or articles. Archive it instead.',

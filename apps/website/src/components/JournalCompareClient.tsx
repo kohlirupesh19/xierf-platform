@@ -4,6 +4,23 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, ExternalLink, Scale, X } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
+import { resolveSubmissionTarget } from '@/lib/urls';
+import { SubmissionLink } from './SubmissionLink';
+
+function JournalSubmitLink({ journal }: { journal: PublicJournalDetail }) {
+  const target = journal.submissionsEnabled
+    ? resolveSubmissionTarget(journal.googleFormUrl, journal.acronym)
+    : null;
+  if (!target) return null;
+  return (
+    <SubmissionLink
+      target={target}
+      className="inline-flex items-center gap-1 rounded bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800"
+    >
+      Submit <ExternalLink className="h-3 w-3" aria-hidden="true" />
+    </SubmissionLink>
+  );
+}
 
 export function JournalCompareClient({
   journals,
@@ -73,21 +90,7 @@ export function JournalCompareClient({
           >
             Visit <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </Link>
-          {j.submissionsEnabled && j.googleFormUrl && (
-            <a
-              href={
-                j.googleFormUrl.includes('@') && !j.googleFormUrl.includes('://')
-                  ? `mailto:${j.googleFormUrl}?subject=${encodeURIComponent(`Manuscript Submission — ${j.acronym}`)}`
-                  : j.googleFormUrl
-              }
-              {...(j.googleFormUrl.includes('://') && !j.googleFormUrl.startsWith('mailto:')
-                ? { target: '_blank', rel: 'noopener noreferrer' }
-                : {})}
-              className="inline-flex items-center gap-1 rounded bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800"
-            >
-              Submit <ExternalLink className="h-3 w-3" aria-hidden="true" />
-            </a>
-          )}
+          <JournalSubmitLink journal={j} />
         </div>
       ),
     },

@@ -1,4 +1,4 @@
-import { getJournalSettings, getPolicyPage, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, getPolicyPage, listMainWebsitePolicies } from '@/lib/api';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
@@ -12,7 +12,7 @@ export const metadata = {
 export default async function ManuscriptPreparationPage() {
   const [settings, pages, page] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
     getPolicyPage('manuscript-preparation'),
   ]);
 

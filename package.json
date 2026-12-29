@@ -3,43 +3,36 @@
   "version": "1.0.0",
   "private": true,
   "description": "International Journal of Frontier Models and Agents (IJFMA) - Public Journal Website, Independent Admin Dashboard, and Shared NestJS API",
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "npm run build -w @ijfma/shared-types && npm run build -w @ijfma/validation && npm run build -w @ijfma/api && npm run build -w @ijfma/website && npm run build -w @ijfma/admin",
-    "build:packages": "npm run build -w @ijfma/shared-types && npm run build -w @ijfma/validation",
-    "build:api": "npm run build -w @ijfma/api",
-    "build:website": "npm run build -w @ijfma/website",
-    "build:admin": "npm run build -w @ijfma/admin",
-    "dev:api": "npm run dev -w @ijfma/api",
-    "dev:website": "npm run dev -w @ijfma/website",
-    "dev:admin": "npm run dev -w @ijfma/admin",
-    "dev:admin-portal": "PORT=3001 NEXT_DIST_DIR=.next-admin NEXT_PUBLIC_PORTAL_MODE=admin NEXT_PUBLIC_DEV_DISABLE_AUTH=true npx --workspace=@ijfma/admin next dev -p 3001",
-    "dev:editorial-portal": "PORT=3002 NEXT_DIST_DIR=.next-editorial NEXT_PUBLIC_PORTAL_MODE=editorial NEXT_PUBLIC_DEV_DISABLE_AUTH=true npx --workspace=@ijfma/admin next dev -p 3002",
-    "dev:reviewer-portal": "PORT=3003 NEXT_DIST_DIR=.next-reviewer NEXT_PUBLIC_PORTAL_MODE=reviewer NEXT_PUBLIC_DEV_DISABLE_AUTH=true npx --workspace=@ijfma/admin next dev -p 3003",
+    "build": "pnpm --filter @ijfma/shared-types build && pnpm --filter @ijfma/validation build && pnpm --filter @ijfma/api build && pnpm --filter @ijfma/website build && pnpm --filter @ijfma/admin build",
+    "build:packages": "pnpm --filter @ijfma/shared-types build && pnpm --filter @ijfma/validation build",
+    "build:api": "pnpm --filter @ijfma/api build",
+    "build:website": "pnpm --filter @ijfma/website build",
+    "build:admin": "pnpm --filter @ijfma/admin build",
+    "dev:api": "pnpm --filter @ijfma/api dev",
+    "dev:website": "pnpm --filter @ijfma/website dev",
+    "dev:admin": "pnpm --filter @ijfma/admin dev",
+    "dev:admin-portal": "PORT=3001 NEXT_DIST_DIR=.next-admin NEXT_PUBLIC_PORTAL_MODE=admin pnpm --filter @ijfma/admin exec next dev -p 3001",
+    "dev:editorial-portal": "PORT=3002 NEXT_DIST_DIR=.next-editorial NEXT_PUBLIC_PORTAL_MODE=editorial pnpm --filter @ijfma/admin exec next dev -p 3002",
+    "dev:reviewer-portal": "PORT=3003 NEXT_DIST_DIR=.next-reviewer NEXT_PUBLIC_PORTAL_MODE=reviewer pnpm --filter @ijfma/admin exec next dev -p 3003",
     "prisma:generate": "prisma generate --schema=prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema=prisma/schema.prisma",
     "prisma:deploy": "prisma migrate deploy --schema=prisma/schema.prisma",
     "prisma:seed": "tsx prisma/seed.ts",
-    "admin:provision": "npm run provision-admin -w @ijfma/api",
-    "test": "npm run test -w @ijfma/api && npm run test -w @ijfma/validation",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "admin:provision": "pnpm --filter @ijfma/api run provision-admin",
+    "test": "pnpm --filter @ijfma/shared-types build && pnpm --filter @ijfma/validation test && pnpm --filter @ijfma/api test && pnpm --filter @ijfma/website test && pnpm --filter @ijfma/admin test",
+    "typecheck": "pnpm -r --if-present run typecheck"
   },
   "devDependencies": {
     "prisma": "^6.6.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   },
-  "allowScripts": {
-    "prisma@6.19.3": true,
-    "@prisma/engines@6.19.3": true,
-    "@prisma/client@6.19.3": true,
-    "argon2@0.41.1": true,
-    "esbuild@0.28.2": true
+  "dependencies": {
+    "@prisma/client": "^6.6.0"
   }
 }

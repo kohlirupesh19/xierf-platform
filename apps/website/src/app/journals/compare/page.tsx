@@ -1,7 +1,6 @@
-import { getPublicJournal, listPublicJournals } from '@/lib/api';
+import { listJournalsForComparison } from '@/lib/api';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { JournalCompareClient } from '@/components/JournalCompareClient';
-import type { PublicJournalDetail } from '@ijfma/shared-types';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,10 +10,7 @@ export const metadata = {
 };
 
 export default async function CompareJournalsPage() {
-  const list = await listPublicJournals({ limit: '50' });
-  const details = (
-    await Promise.all(list.data.map((j) => getPublicJournal(j.slug)))
-  ).filter((d): d is PublicJournalDetail => Boolean(d));
+  const journals = await listJournalsForComparison();
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
@@ -34,7 +30,7 @@ export default async function CompareJournalsPage() {
         </p>
       </div>
 
-      <JournalCompareClient journals={details} />
+      <JournalCompareClient journals={journals} />
     </div>
   );
 }

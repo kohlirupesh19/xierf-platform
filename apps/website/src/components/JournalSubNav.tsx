@@ -2,7 +2,9 @@ import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import type { PublicJournalDetail } from '@ijfma/shared-types';
 import { getJournalNavigation, listJournalPages, type PublicJournalNavItem } from '@/lib/api';
+import { resolveSubmissionTarget, safeHref } from '@/lib/urls';
 import { Breadcrumbs } from './Breadcrumbs';
+import { SubmissionLink } from './SubmissionLink';
 import { JournalSubNavMenu, type JournalNavLink } from './JournalSubNavMenu';
 
 // All slugs already represented by dedicated built-in tabs so they never duplicate inside dropdowns or main nav
@@ -59,6 +61,9 @@ export async function JournalSubNav({
     | 'custom';
 }) {
   const base = `/journals/${journal.slug}`;
+  const submissionTarget = journal.submissionsEnabled
+    ? resolveSubmissionTarget(journal.googleFormUrl, journal.acronym)
+    : null;
   const [navRes, dynamicPages] = await Promise.all([
     getJournalNavigation(journal.slug),
     listJournalPages(journal.slug),
@@ -140,7 +145,7 @@ export async function JournalSubNav({
             ? base
             : it.itemType === 'PAGE' && it.pageSlug
               ? resolvePageHref(it.pageSlug)
-              : it.url || '#';
+              : (safeHref(it.url) ?? '#');
         let children = buildTree(it.id, depth + 1);
 
         // Attach Level-2 custom pages directly assigned via headingId
@@ -296,21 +301,14 @@ export async function JournalSubNav({
             </h1>
           </div>
 
-          {journal.submissionsEnabled && journal.googleFormUrl ? (
-            <a
-              href={
-                journal.googleFormUrl.includes('@') && !journal.googleFormUrl.includes('://')
-                  ? `mailto:${journal.googleFormUrl}?subject=${encodeURIComponent(`Manuscript Submission — ${journal.acronym}`)}`
-                  : journal.googleFormUrl
-              }
-              {...(journal.googleFormUrl.includes('://') && !journal.googleFormUrl.startsWith('mailto:')
-                ? { target: '_blank', rel: 'noopener noreferrer' }
-                : {})}
+          {submissionTarget ? (
+            <SubmissionLink
+              target={submissionTarget}
               className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-[#D8FD34] px-4 py-2 font-sans text-xs font-bold text-[#050505] ring-1 ring-[#050505] transition hover:-translate-y-0.5"
             >
               <span>Submit Manuscript</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
+            </SubmissionLink>
           ) : (
             <Link
               href={`${base}/submission`}

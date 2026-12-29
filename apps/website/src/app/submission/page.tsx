@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { CheckSquare, ExternalLink, Info, Mail } from 'lucide-react';
-import { getJournalSettings, listPublishedPages, resolveSubmissionTarget } from '@/lib/api';
+import { getJournalSettings, listMainWebsitePolicies } from '@/lib/api';
+import { mailtoHref, resolveSubmissionTarget } from '@/lib/urls';
 import { PolicyLayout } from '@/components/PolicyLayout';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,7 @@ const CHECKLIST = [
 export default async function SubmissionPage() {
   const [settings, pages] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
   ]);
   const target = resolveSubmissionTarget(
     settings.googleFormUrl || settings.editorialEmail || settings.journalEmail,
@@ -124,7 +125,7 @@ export default async function SubmissionPage() {
               <span>
                 For questions regarding submission preparation, contact{' '}
                 <a
-                  href={`mailto:${settings.editorialEmail || settings.journalEmail}`}
+                  href={mailtoHref(settings.editorialEmail || settings.journalEmail) ?? undefined}
                   className="font-medium text-accent-blue hover:underline"
                 >
                   {settings.editorialEmail || settings.journalEmail}

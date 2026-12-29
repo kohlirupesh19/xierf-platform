@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import { Outfit, Space_Grotesk } from 'next/font/google';
-import { getJournalSettings, listPublishedPages, SITE_URL } from '@/lib/api';
+import { getJournalSettings, listMainWebsitePolicies, SITE_URL } from '@/lib/api';
 import { JournalHeader } from '@/components/JournalHeader';
 import { JournalFooter } from '@/components/JournalFooter';
 import { MainFooterGate } from '@/components/MainFooterGate';
+import { JsonLd } from '@/components/JsonLd';
 import { CookieConsent } from '@/components/CookieConsent';
 import './globals.css';
 
@@ -85,7 +86,7 @@ export default async function RootLayout({
 }) {
   const [settings, pages] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
   ]);
 
   const orgJsonLd = {
@@ -119,10 +120,7 @@ export default async function RootLayout({
       className={`${outfit.variable} ${displayFont.variable}`}
     >
       <body className="flex min-h-screen flex-col bg-[#FFFFFF] text-[#050505] antialiased selection:bg-[#D8FD34] selection:text-[#050505]">
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
-        />
+        <JsonLd data={orgJsonLd} />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-[#D8FD34] focus:px-5 focus:py-2.5 focus:font-sans focus:text-sm focus:font-bold focus:text-[#050505]"

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { CheckCircle2, Clock, ExternalLink, Play } from 'lucide-react';
 import { MANUSCRIPT_STATUS_LABELS, type ManuscriptStatus } from '@ijfma/shared-types';
 import { DashboardShell } from '@/components/DashboardShell';
+import { InternalLink } from '@/components/InternalLink';
 import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
 
 interface TaskItem {
@@ -136,14 +137,12 @@ export default function EditorialBoardWorkspacePage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                {t.targetUrl && (
-                  <Link
-                    href={t.targetUrl}
-                    className="inline-flex items-center gap-1 rounded border border-border-hairline bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-900 hover:bg-slate-50"
-                  >
-                    <ExternalLink className="h-3 w-3" /> Open Work Area
-                  </Link>
-                )}
+                <InternalLink
+                  href={t.targetUrl}
+                  className="inline-flex items-center gap-1 rounded border border-border-hairline bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-900 hover:bg-slate-50"
+                >
+                  <ExternalLink className="h-3 w-3" /> Open Work Area
+                </InternalLink>
                 {t.status === 'TODO' && (
                   <button
                     type="button"

@@ -90,7 +90,6 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleName, PermissionCode[]> = {
   JOURNAL_ADMIN: [
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.SETTINGS_UPDATE,
-    PERMISSIONS.JOURNALS_MANAGE,
     PERMISSIONS.VOLUMES_MANAGE,
     PERMISSIONS.ISSUES_MANAGE,
     PERMISSIONS.ISSUES_PUBLISH,
@@ -510,24 +509,38 @@ function splitName(fullName: string): { family: string; given: string[] } {
   return { family: parts[parts.length - 1], given: parts.slice(0, -1) };
 }
 
+function firstGraphemeUpper(part: string): string {
+  const ch = Array.from(part)[0];
+  return ch ? ch.toUpperCase() : '';
+}
+
+function escapeBibtexValue(raw: string): string {
+  return raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\textbackslash{}')
+    .replace(/([{}%$&#_])/g, '\\$1')
+    .replace(/~/g, '\\textasciitilde{}')
+    .replace(/\^/g, '\\textasciicircum{}');
+}
+
 function formatApaAuthor(fullName: string): string {
   const { family, given } = splitName(fullName);
   if (given.length === 0) return family;
-  const initials = given.map((g) => `${g[0].toUpperCase()}.`).join(' ');
+  const initials = given.map((g) => `${firstGraphemeUpper(g)}.`).join(' ');
   return `${family}, ${initials}`;
 }
 
 function formatIeeeAuthor(fullName: string): string {
   const { family, given } = splitName(fullName);
   if (given.length === 0) return family;
-  const initials = given.map((g) => `${g[0].toUpperCase()}.`).join(' ');
+  const initials = given.map((g) => `${firstGraphemeUpper(g)}.`).join(' ');
   return `${initials} ${family}`;
 }
 
 function formatVancouverAuthor(fullName: string): string {
   const { family, given } = splitName(fullName);
   if (given.length === 0) return family;
-  const initials = given.map((g) => g[0].toUpperCase()).join('');
+  const initials = given.map((g) => firstGraphemeUpper(g)).join('');
   return `${family} ${initials}`;
 }
 
@@ -603,15 +616,15 @@ export function generateCitations(input: CitationInput): {
 
   const bibLines = [
     `@article{${citeKey},`,
-    `  title = {${input.title}},`,
-    `  author = {${input.authors.map((a) => a.fullName).join(' and ')}},`,
-    `  journal = {${journalName}},`,
+    `  title = {${escapeBibtexValue(input.title)}},`,
+    `  author = {${input.authors.map((a) => escapeBibtexValue(a.fullName)).join(' and ')}},`,
+    `  journal = {${escapeBibtexValue(journalName)}},`,
     input.volumeNumber != null ? `  volume = {${input.volumeNumber}},` : '',
     input.issueNumber != null ? `  number = {${input.issueNumber}},` : '',
-    input.pageRange ? `  pages = {${input.pageRange}},` : '',
+    input.pageRange ? `  pages = {${escapeBibtexValue(input.pageRange)}},` : '',
     input.publicationYear ? `  year = {${input.publicationYear}},` : '',
-    input.doi ? `  doi = {${input.doi}},` : '',
-    input.url ? `  url = {${input.url}},` : '',
+    input.doi ? `  doi = {${escapeBibtexValue(input.doi)}},` : '',
+    input.url ? `  url = {${escapeBibtexValue(input.url)}},` : '',
     `}`,
   ].filter(Boolean);
 
@@ -700,6 +713,20 @@ export interface PublicAuthorItem {
   authorOrder: number;
 }
 
+export interface PublicPublicationJournalRef {
+  id: string;
+  slug: string;
+  name: string;
+  acronym: string;
+  standardAbbreviation: string;
+  issnPrint: string | null;
+  issnOnline: string | null;
+  googleFormUrl: string | null;
+  licenseName: string | null;
+  licenseUrl: string | null;
+  copyrightPolicy: string | null;
+}
+
 export interface PublicArticleSummary {
   id: string;
   title: string;
@@ -721,9 +748,11 @@ export interface PublicArticleSummary {
   pdfUrl: string | null;
   thumbnailUrl: string | null;
   status: ArticleStatus;
+  journal?: PublicPublicationJournalRef | null;
 }
 
 export interface PublicArticleDetail extends PublicArticleSummary {
+  subtitle?: string | null;
   receivedDate: string | null;
   revisedDate: string | null;
   acceptedDate: string | null;
@@ -736,6 +765,10 @@ export interface PublicArticleDetail extends PublicArticleSummary {
   dataAvailability: string | null;
   ethicsStatement: string | null;
   aiDisclosure: string | null;
+  isCorrected?: boolean;
+  correctionNotice?: string | null;
+  retractedAt?: string | null;
+  retractionNotice?: string | null;
   supplementaryFiles: Array<{
     id: string;
     label: string;
@@ -783,6 +816,7 @@ export interface PublicIssueSummary {
   issueDoi: string | null;
   isSpecialIssue: boolean;
   articleCount: number;
+  journal?: PublicPublicationJournalRef | null;
 }
 
 export interface PublicIssueDetail extends PublicIssueSummary {
@@ -937,6 +971,8 @@ export interface AuthenticatedAdmin {
   email: string;
   username?: string | null;
   fullName: string;
+  authenticationPolicy?: 'EMAIL_OTP_ONLY' | 'PASSWORD_REQUIRED';
+  isProtectedAccount?: boolean;
   isActive: boolean;
   emailVerified?: boolean;
   accountStatus?: AccountStatus;
@@ -948,6 +984,9 @@ export interface AuthenticatedAdmin {
   roles: RoleName[];
   permissions: PermissionCode[];
   assignedJournalIds?: string[];
+  journalRoles?: Record<string, RoleName[]>;
+  taskScopes?: Record<string, string[]>;
+  sessionIdleMinutes?: number;
   lastLoginAt: string | null;
 }
 

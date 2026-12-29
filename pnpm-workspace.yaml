@@ -1,0 +1,14 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+allowBuilds:
+  "@prisma/client": true
+  "@prisma/engines": true
+  argon2: true
+  esbuild: true
+  prisma: true
+# Patched versions of packages that Next.js and Prisma pin to vulnerable releases.
+overrides:
+  "next>postcss": "^8.5.35"
+  "@prisma/config>effect": "^3.22.6"
+  "@prisma/config>deepmerge-ts": "^8.0.2"

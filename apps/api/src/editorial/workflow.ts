@@ -1,4 +1,4 @@
-import type { ManuscriptStatus } from '@prisma/client';
+import type { ManuscriptStatus, ReviewModel } from '@prisma/client';
 
 /**
  * Valid state-machine transitions for the academic manuscript lifecycle.
@@ -153,4 +153,85 @@ export function resolveEditorialDelegations(
     canSubmitRecommendations: bool('canSubmitRecommendations', true),
     canIssueFinalDecisions: bool('canIssueFinalDecisions', false),
   };
+}
+
+const ASSESSED_STATUSES: ManuscriptStatus[] = [
+  'REVIEWS_RECEIVED',
+  'EDITORIAL_ASSESSMENT',
+  'DECISION_PENDING',
+  'REVISED_SUBMITTED',
+  'RE_REVIEW',
+];
+const SCREENING_STATUSES: ManuscriptStatus[] = [
+  'SUBMITTED',
+  'VALIDATION',
+  'INITIAL_SCREENING',
+  'AWAITING_EDITOR',
+  'EDITOR_ASSIGNED',
+  'REVIEWER_SELECTION',
+];
+
+type EditorialDecisionOutcome = 'ACCEPTED' | 'REJECTED' | 'REVISION_REQUESTED';
+
+const DECIDABLE_FROM: Record<EditorialDecisionOutcome, ManuscriptStatus[]> = {
+  // Acceptance always follows an assessment; screening may only reject or ask for changes.
+  ACCEPTED: ASSESSED_STATUSES,
+  REVISION_REQUESTED: [...SCREENING_STATUSES, ...ASSESSED_STATUSES],
+  REJECTED: [
+    ...SCREENING_STATUSES,
+    'REVIEWER_INVITED',
+    'UNDER_REVIEW',
+    ...ASSESSED_STATUSES,
+    'REVISION_REQUESTED',
+  ],
+};
+
+export function canIssueDecision(from: ManuscriptStatus, decision: EditorialDecisionOutcome): boolean {
+  return DECIDABLE_FROM[decision].includes(from);
+}
+
+export const REVIEWER_INVITABLE_STATUSES: ManuscriptStatus[] = [
+  'INITIAL_SCREENING',
+  'EDITOR_ASSIGNED',
+  'REVIEWER_SELECTION',
+  'REVIEWER_INVITED',
+  'UNDER_REVIEW',
+  'REVIEWS_RECEIVED',
+  'EDITORIAL_ASSESSMENT',
+  'REVISED_SUBMITTED',
+  'RE_REVIEW',
+];
+
+/** Manuscript states in which reviewers may still accept an invitation or file a report. */
+export const REVIEW_OPEN_STATUSES: ManuscriptStatus[] = [
+  'REVIEWER_INVITED',
+  'UNDER_REVIEW',
+  'REVIEWS_RECEIVED',
+  'EDITORIAL_ASSESSMENT',
+  'RE_REVIEW',
+];
+
+/** Status a manuscript moves to when a reviewer is invited, or `null` to leave it unchanged. */
+export function statusAfterReviewerInvited(from: ManuscriptStatus): ManuscriptStatus | null {
+  if (from === 'REVISED_SUBMITTED') return 'RE_REVIEW';
+  const startsReview: ManuscriptStatus[] = [
+    'INITIAL_SCREENING',
+    'EDITOR_ASSIGNED',
+    'REVIEWER_SELECTION',
+    'REVIEWS_RECEIVED',
+    'EDITORIAL_ASSESSMENT',
+  ];
+  return startsReview.includes(from) ? 'REVIEWER_INVITED' : null;
+}
+
+/**
+ * Maps a journal's free-text peer-review description to a review model. Unclear wording falls back to the
+ * strictest model, and "open access" says nothing about reviewer or author identity.
+ */
+export function resolveReviewModel(description: string | null | undefined): ReviewModel {
+  const text = (description ?? '').toLowerCase();
+  if (/double|triple/.test(text)) return 'DOUBLE_ANONYMOUS';
+  if (/single/.test(text)) return 'SINGLE_ANONYMOUS';
+  if (/^\s*open\s*$|open[\s-]+(peer[\s-]*)?review|open[\s-]+identit/.test(text)) return 'OPEN';
+  return 'DOUBLE_ANONYMOUS';
 }

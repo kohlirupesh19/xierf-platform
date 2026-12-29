@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { SITE_URL } from '@/lib/api';
+import { JsonLd } from './JsonLd';
 
 export interface BreadcrumbItem {
   label: string;
@@ -29,10 +30,7 @@ export function Breadcrumbs({
   return (
     <>
       {jsonLd && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
+        <JsonLd data={jsonLd} />
       )}
       <nav aria-label="Breadcrumbs" className="ijfma-breadcrumbs font-sans text-xs text-ink-muted">
         <ol>

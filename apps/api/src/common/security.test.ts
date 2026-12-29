@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   detectAllowedFileType,
+  derivePurposeKey,
   encryptSecret,
   decryptSecret,
   generateTotpCode,
   generateTotpSecret,
+  isSafeInternalPath,
   isValidSafeStorageKey,
   redactSensitiveMetadata,
+  resolveMasterEncryptionKey,
   sanitizeCmsHtml,
   verifyTotpCode,
 } from './security';
@@ -62,6 +65,36 @@ test('TOTP generate and verify works across current time step', () => {
   assert.match(code, /^\d{6}$/);
   assert.equal(verifyTotpCode(secret, code), true);
   assert.equal(verifyTotpCode(secret, '000000' === code ? '111111' : '000000'), false);
+});
+
+test('resolveMasterEncryptionKey fails closed outside development/test and HKDF isolates subkeys', () => {
+  assert.throws(() => resolveMasterEncryptionKey(undefined, 'production'));
+  assert.throws(() => resolveMasterEncryptionKey('too-short', 'staging'));
+  assert.throws(() => resolveMasterEncryptionKey('', 'preview'));
+
+  const master = resolveMasterEncryptionKey(
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    'production',
+  );
+  const kTotp = derivePurposeKey(master, 'totp-aes');
+  const kOtp = derivePurposeKey(master, 'otp-hmac');
+  const kRec = derivePurposeKey(master, 'recovery-hmac');
+  const kPrev = derivePurposeKey(master, 'preview-hmac');
+  assert.equal(new Set([master, kTotp, kOtp, kRec, kPrev]).size, 5);
+
+  // Backward-compatible legacy decrypt fallback
+  const legacyCipher = encryptSecret('JBSWY3DPEHPK3PXP', master);
+  assert.equal(decryptSecret(legacyCipher, kTotp, master), 'JBSWY3DPEHPK3PXP');
+});
+
+test('isSafeInternalPath blocks open redirects and protocol-relative or javascript: URIs', () => {
+  assert.equal(isSafeInternalPath('/editorial?tab=pages'), true);
+  assert.equal(isSafeInternalPath('/platform-admin/reviews/123'), true);
+  assert.equal(isSafeInternalPath('//evil.example/login'), false);
+  assert.equal(isSafeInternalPath('/\\evil.example'), false);
+  assert.equal(isSafeInternalPath('javascript:alert(1)'), false);
+  assert.equal(isSafeInternalPath('https://evil.example'), false);
+  assert.equal(isSafeInternalPath('/valid\r\nHeader: injected'), false);
 });
 
 test('redactSensitiveMetadata masks secrets and tokens', () => {

@@ -13,7 +13,8 @@ import {
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
 import { useAuth } from '@/components/AuthContext';
-import { apiRequest, ApiError, formatDateTime, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
+import { useJournal } from '@/components/JournalContext';
+import { apiRequest, ApiError, formatDateTime, isAbortError, uploadMediaFile, WEBSITE_URL } from '@/lib/api';
 
 interface AuthorRow {
   fullName: string;
@@ -33,6 +34,7 @@ interface RefRow {
 
 interface IssueOption {
   id: string;
+  journalId: string | null;
   title: string;
   volumeNumber: number;
   issueNumber: number;
@@ -51,7 +53,10 @@ export function ArticleEditor({
   const { hasPermission } = useAuth();
   const canPublish = hasPermission(PERMISSIONS.ARTICLES_PUBLISH);
 
+  const { journals, selectedJournalId } = useJournal();
   const [issues, setIssues] = useState<IssueOption[]>([]);
+  // Set by the saved article or by the user's choice; until then a new article follows its issue or the open journal.
+  const [chosenJournalId, setChosenJournalId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [articleType, setArticleType] = useState<ArticleType>('ORIGINAL_RESEARCH');
@@ -108,16 +113,22 @@ export function ArticleEditor({
   const [unpublishConfirm, setUnpublishConfirm] = useState(false);
 
   useEffect(() => {
-    apiRequest<{ data: IssueOption[] }>('/admin/issues')
+    const controller = new AbortController();
+    apiRequest<{ data: IssueOption[] }>('/admin/issues', { signal: controller.signal })
       .then((res) => setIssues(res.data))
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        if (!isAbortError(err)) setError('The list of issues could not be loaded, so an issue cannot be assigned right now.');
+      });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
     if (!articleId) return;
+    const controller = new AbortController();
     setLoading(true);
-    apiRequest<Record<string, unknown>>(`/admin/articles/${articleId}`)
+    apiRequest<Record<string, unknown>>(`/admin/articles/${articleId}`, { signal: controller.signal })
       .then((a) => {
+        setChosenJournalId((a.journalId as string | null) ?? null);
         setTitle(String(a.title || ''));
         setSlug(String(a.slug || ''));
         setArticleType((a.articleType as ArticleType) || 'ORIGINAL_RESEARCH');
@@ -172,9 +183,30 @@ export function ArticleEditor({
         );
         setHistory((a.metadataHistory as typeof history) || []);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Failed to load article'))
-      .finally(() => setLoading(false));
+      .catch((err: unknown) => {
+        if (!isAbortError(err)) setError(err instanceof ApiError ? err.message : 'Failed to load article');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [articleId]);
+
+  const initialIssueJournalId = issues.find((i) => i.id === initialIssueId)?.journalId;
+  const onlyJournalId = journals.length === 1 ? journals[0].id : null;
+  const journalId = articleId
+    ? chosenJournalId
+    : chosenJournalId ?? initialIssueJournalId ?? selectedJournalId ?? onlyJournalId;
+  const journalIssues = issues.filter((i) => i.journalId === journalId);
+
+  function handleJournalChange(nextJournalId: string) {
+    setChosenJournalId(nextJournalId);
+    // The issue and the uploaded PDF belong to the previous journal.
+    setIssueId('');
+    setMainPdfId(null);
+    setMainPdfUrl(null);
+    setMainPdfName(null);
+  }
 
   async function handlePdfUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -182,7 +214,7 @@ export function ArticleEditor({
     setUploading(true);
     setError(null);
     try {
-      const uploaded = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'pdf' });
+      const uploaded = await uploadMediaFile(file, { visibility: 'PUBLIC', expectedKind: 'pdf', journalId });
       setMainPdfId(uploaded.id);
       setMainPdfUrl(uploaded.url);
       setMainPdfName(uploaded.originalName);
@@ -200,7 +232,7 @@ export function ArticleEditor({
     setError(null);
     setSuccess(null);
 
-    const selectedIssue = issues.find((i) => i.id === issueId);
+    const selectedIssue = journalIssues.find((i) => i.id === issueId);
     const cleanedAuthors = authors
       .filter((a) => a.fullName.trim().length > 0)
       .map((a, idx) => ({
@@ -223,6 +255,7 @@ export function ArticleEditor({
       }));
 
     const payload = {
+      ...(articleId ? {} : { journalId }),
       title: title.trim(),
       ...(slug.trim() ? { slug: slug.trim() } : {}),
       articleType,
@@ -233,7 +266,7 @@ export function ArticleEditor({
         .filter(Boolean),
       subjectCategory: subjectCategory || null,
       editorialStatus,
-      issueId: issueId || null,
+      issueId: selectedIssue?.id ?? null,
       volumeId: selectedIssue?.volumeId ?? null,
       publicationYear: publicationYear ? Number(publicationYear) : selectedIssue?.publicationYear ?? null,
       publicationDate: publicationDate || null,
@@ -386,6 +419,17 @@ export function ArticleEditor({
       {/* Basic Info */}
       <section className="rounded border border-border-hairline bg-white p-5 space-y-4">
         <h2 className="border-b border-border-hairline pb-2 text-sm font-bold text-navy-900">1. Basic Information</h2>
+        {!articleId && (
+          <div>
+            <label htmlFor="art-journal" className="block text-xs font-semibold text-navy-900">Journal *</label>
+            <select id="art-journal" required value={journalId ?? ''} onChange={(e) => handleJournalChange(e.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm">
+              <option value="" disabled>Select journal…</option>
+              {journals.map((j) => (
+                <option key={j.id} value={j.id}>{j.acronym} — {j.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
         <div>
           <label htmlFor="art-title" className="block text-xs font-semibold text-navy-900">Article Title *</label>
           <input id="art-title" required type="text" value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm" />
@@ -495,7 +539,7 @@ export function ArticleEditor({
             <label htmlFor="art-issue" className="block text-xs font-semibold text-navy-900">Assign to Issue</label>
             <select id="art-issue" value={issueId} onChange={(e) => setIssueId(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm">
               <option value="">Unassigned</option>
-              {issues.map((i) => (
+              {journalIssues.map((i) => (
                 <option key={i.id} value={i.id}>Vol. {i.volumeNumber}, Issue {i.issueNumber} ({i.publicationYear}) — {i.title}</option>
               ))}
             </select>

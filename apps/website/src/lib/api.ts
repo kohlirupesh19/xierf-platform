@@ -8,7 +8,6 @@ import {
   type PublicIssueDetail,
   type PublicIssueSummary,
   type PublicPage,
-  type PublicPageNavItem,
 } from '@ijfma/shared-types';
 
 const API_BASE = (
@@ -63,21 +62,51 @@ export const DEFAULT_JOURNAL_SETTINGS: JournalSettingsPublic = {
   seoDefaultDescription: JOURNAL_IDENTITY.tagline,
 };
 
-async function apiGet<T>(
-  path: string,
-  _tags: string[] = [],
-  _options: { noStore?: boolean } = {},
-): Promise<T | null> {
+const REQUEST_TIMEOUT_MS = 8_000;
+/** Upper bound on staleness; the API also clears these tags as soon as an editor publishes a change. */
+const CACHE_SECONDS = 300;
+
+export const CACHE_TAGS = [
+  'announcements',
+  'articles',
+  'blogs',
+  'calls',
+  'editorial',
+  'issues',
+  'journal-settings',
+  'journals',
+  'pages',
+  'publisher',
+  'special-issues',
+] as const;
+export type CacheTag = (typeof CACHE_TAGS)[number];
+
+interface ApiGetOptions {
+  /** For private or free-text requests, whose endless variations would fill the cache. */
+  noStore?: boolean;
+  /** Fail the page instead of showing "not found" when the API is unreachable. */
+  required?: boolean;
+}
+
+async function apiGet<T>(path: string, tags: CacheTag[], options: ApiGetOptions = {}): Promise<T | null> {
+  let failure: string;
   try {
     const res = await fetch(`${API_BASE}/api/public${path}`, {
-      cache: 'no-store',
       headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      ...(options.noStore ? { cache: 'no-store' as const } : { next: { tags, revalidate: CACHE_SECONDS } }),
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+    if (res.ok) return (await res.json()) as T;
+    if (res.status === 404) return null;
+    failure = `HTTP ${res.status}`;
+  } catch (error) {
+    failure = error instanceof Error ? error.message : 'request failed';
   }
+  // Query strings can hold preview tokens and search text, so only the path is logged.
+  const message = `Public API request ${path.split('?')[0]} failed: ${failure}`;
+  if (options.required) throw new Error(message);
+  console.error(message);
+  return null;
 }
 
 export async function getJournalSettings(): Promise<JournalSettingsPublic> {
@@ -110,7 +139,9 @@ export async function listPublishedIssues(params: {
   const res = await apiGet<{
     data: PublicIssueSummary[];
     meta: { total: number; page: number; limit: number; totalPages: number; availableYears: number[] };
-  }>(`/issues${qs ? `?${qs}` : ''}`, ['issues']);
+  }>(`/issues${qs ? `?${qs}` : ''}`, ['issues'], {
+    noStore: Boolean(params.q || params.year || params.volume || params.issue),
+  });
   return (
     res ?? {
       data: [],
@@ -120,7 +151,7 @@ export async function listPublishedIssues(params: {
 }
 
 export async function getIssueBySlug(slug: string): Promise<PublicIssueDetail | null> {
-  return apiGet<PublicIssueDetail>(`/issues/${encodeURIComponent(slug)}`, ['issues']);
+  return apiGet<PublicIssueDetail>(`/issues/${encodeURIComponent(slug)}`, ['issues'], { required: true });
 }
 
 export async function listPublishedArticles(params: {
@@ -141,12 +172,14 @@ export async function listPublishedArticles(params: {
   const res = await apiGet<{
     data: PublicArticleSummary[];
     meta: { total: number; page: number; limit: number; totalPages: number };
-  }>(`/articles${qs ? `?${qs}` : ''}`, ['articles']);
+  }>(`/articles${qs ? `?${qs}` : ''}`, ['articles'], {
+    noStore: Boolean(params.category || params.type || params.year),
+  });
   return res ?? { data: [], meta: { total: 0, page: 1, limit: 12, totalPages: 1 } };
 }
 
 export async function getArticleBySlug(slug: string): Promise<PublicArticleDetail | null> {
-  return apiGet<PublicArticleDetail>(`/articles/${encodeURIComponent(slug)}`, ['articles']);
+  return apiGet<PublicArticleDetail>(`/articles/${encodeURIComponent(slug)}`, ['articles'], { required: true });
 }
 
 export interface SearchArticlesResponse {
@@ -208,11 +241,6 @@ export async function getPolicyPage(slug: string): Promise<PublicPage | null> {
   return apiGet<PublicPage>(`/pages/${encodeURIComponent(slug)}`, ['pages']);
 }
 
-export async function listPublishedPages(): Promise<PublicPageNavItem[]> {
-  const res = await apiGet<{ data: PublicPageNavItem[] }>('/pages', ['pages']);
-  return res?.data ?? [];
-}
-
 export async function getAnnouncements(limit = 6): Promise<PublicAnnouncement[]> {
   const res = await apiGet<{ data: PublicAnnouncement[] }>(
     `/announcements?limit=${limit}`,
@@ -226,22 +254,36 @@ export async function getPreviewByToken(
 ): Promise<
   | { kind: 'issue'; status: string; issue: PublicIssueDetail }
   | { kind: 'article'; status: string; article: PublicArticleDetail }
+  | { kind: 'journal'; status: string; journal: PublicJournalDetail }
   | null
 > {
   return apiGet(`/preview?token=${encodeURIComponent(token)}`, [], { noStore: true });
 }
 
-export async function getSitemapData(): Promise<{
-  issues: Array<{ slug: string; updatedAt: string }>;
-  articles: Array<{ slug: string; updatedAt: string }>;
-  pages: Array<{ slug: string; updatedAt: string }>;
-}> {
-  const res = await apiGet<{
-    issues: Array<{ slug: string; updatedAt: string }>;
-    articles: Array<{ slug: string; updatedAt: string }>;
-    pages: Array<{ slug: string; updatedAt: string }>;
-  }>('/sitemap-data', ['issues', 'articles', 'pages']);
-  return res ?? { issues: [], articles: [], pages: [] };
+interface SitemapItem {
+  slug: string;
+  updatedAt: string;
+}
+
+export interface SitemapData {
+  issues: SitemapItem[];
+  articles: SitemapItem[];
+  pages: SitemapItem[];
+  blogs: SitemapItem[];
+  specialIssues: SitemapItem[];
+  journals: Array<SitemapItem & { pages: Array<SitemapItem & { isCustom: boolean }> }>;
+}
+
+export async function getSitemapData(): Promise<SitemapData> {
+  const res = await apiGet<SitemapData>('/sitemap-data', [
+    'issues',
+    'articles',
+    'pages',
+    'blogs',
+    'journals',
+    'special-issues',
+  ]);
+  return res ?? { issues: [], articles: [], pages: [], blogs: [], specialIssues: [], journals: [] };
 }
 
 export async function getRssData(): Promise<
@@ -274,45 +316,12 @@ export function formatDate(iso: string | null | undefined): string {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
+      // Dates are stored at midnight UTC; a local time zone could show the day before.
+      timeZone: 'UTC',
     }).format(new Date(iso));
   } catch {
     return iso;
   }
-}
-
-/**
- * Converts a configured submission target (email address, mailto:, or http(s) URL)
- * into a safe href + display metadata.
- */
-export function resolveSubmissionTarget(
-  raw: string | null | undefined,
-  journalLabel?: string,
-): { href: string; isEmail: boolean; email: string | null } | null {
-  const val = raw?.trim();
-  if (!val) return null;
-
-  const subject = encodeURIComponent(
-    journalLabel ? `Manuscript Submission — ${journalLabel}` : 'Manuscript Submission',
-  );
-
-  if (val.toLowerCase().startsWith('mailto:')) {
-    const email = val.slice(7).split('?')[0].trim();
-    return {
-      href: val.includes('?') ? val : `mailto:${email}?subject=${subject}`,
-      isEmail: true,
-      email: email || null,
-    };
-  }
-
-  if (val.includes('@') && !val.includes('://')) {
-    return {
-      href: `mailto:${val}?subject=${subject}`,
-      isEmail: true,
-      email: val,
-    };
-  }
-
-  return { href: val, isEmail: false, email: null };
 }
 
 // =========================================================
@@ -354,7 +363,7 @@ export async function listPublicJournals(params: Record<string, string | undefin
       totalPages: number;
       facets: { disciplines: string[]; publishingModels: string[]; frequencies: string[] };
     };
-  }>(`/journals${qs.toString() ? `?${qs.toString()}` : ''}`, ['journals']);
+  }>(`/journals${qs.toString() ? `?${qs.toString()}` : ''}`, ['journals'], { noStore: Boolean(params.q) });
   return (
     res ?? {
       data: [],
@@ -364,7 +373,13 @@ export async function listPublicJournals(params: Record<string, string | undefin
 }
 
 export async function getPublicJournal(slug: string): Promise<PublicJournalDetail | null> {
-  return apiGet<PublicJournalDetail>(`/journals/${encodeURIComponent(slug)}`, ['journals']);
+  return apiGet<PublicJournalDetail>(`/journals/${encodeURIComponent(slug)}`, ['journals'], { required: true });
+}
+
+/** Every public journal in full, fetched in one request for the comparison table. */
+export async function listJournalsForComparison(): Promise<PublicJournalDetail[]> {
+  const res = await apiGet<{ data: PublicJournalDetail[] }>('/journals/compare', ['journals', 'issues', 'articles']);
+  return res?.data ?? [];
 }
 
 export async function getJournalIssues(slug: string): Promise<PublicIssueSummary[]> {
@@ -463,6 +478,7 @@ export async function getJournalPolicyPage(
   return apiGet<PublicPage & { baseSlug?: string; sourceType?: string; canonicalUrl?: string | null }>(
     `/journals/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageSlug)}`,
     ['pages', 'journals'],
+    { required: true },
   );
 }
 
@@ -476,6 +492,12 @@ export async function listSpecialIssues(journalSlug?: string): Promise<PublicSpe
   const qs = journalSlug ? `?journal=${encodeURIComponent(journalSlug)}` : '';
   const res = await apiGet<{ data: PublicSpecialIssue[] }>(`/special-issues${qs}`, ['special-issues']);
   return res?.data ?? [];
+}
+
+export async function getSpecialIssue(slug: string): Promise<PublicSpecialIssue | null> {
+  return apiGet<PublicSpecialIssue>(`/special-issues/${encodeURIComponent(slug)}`, ['special-issues'], {
+    required: true,
+  });
 }
 
 // =========================================================
@@ -517,7 +539,7 @@ export async function listMainWebsitePolicies(): Promise<PublicMainSitePolicy[]>
 }
 
 export async function getMainWebsitePolicy(slug: string): Promise<PublicMainSitePolicy | null> {
-  return apiGet<PublicMainSitePolicy>(`/main-website/policies/${encodeURIComponent(slug)}`, ['pages']);
+  return apiGet<PublicMainSitePolicy>(`/main-website/policies/${encodeURIComponent(slug)}`, ['pages'], { required: true });
 }
 
 export async function listPublishedBlogs(limit = 24): Promise<PublicBlogSummary[]> {
@@ -526,5 +548,5 @@ export async function listPublishedBlogs(limit = 24): Promise<PublicBlogSummary[
 }
 
 export async function getBlogBySlug(slug: string): Promise<PublicBlogDetail | null> {
-  return apiGet<PublicBlogDetail>(`/blogs/${encodeURIComponent(slug)}`, ['blogs']);
+  return apiGet<PublicBlogDetail>(`/blogs/${encodeURIComponent(slug)}`, ['blogs'], { required: true });
 }

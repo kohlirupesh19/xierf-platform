@@ -1,8 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import DOMPurify from 'dompurify';
 import {
   AlertTriangle,
   ExternalLink,
@@ -12,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
+import { HtmlPreview } from '@/components/HtmlPreview';
 import { apiRequest, ApiError, formatDateOnly, WEBSITE_URL } from '@/lib/api';
 
 interface JournalOpt {
@@ -144,12 +144,6 @@ export default function JournalWebsiteMonitoringPage() {
       void load(selectedId);
     }
   }, [selectedId, load]);
-
-  const sanitizedPreviewHtml = useMemo(() => {
-    if (!previewPage?.contentHtml) return '';
-    if (typeof window === 'undefined') return '';
-    return DOMPurify.sanitize(previewPage.contentHtml);
-  }, [previewPage]);
 
   async function submitChangeRequest(e: React.FormEvent) {
     e.preventDefault();
@@ -373,9 +367,9 @@ export default function JournalWebsiteMonitoringPage() {
                           </Link>
                         </div>
                       )}
-                      <div
+                      <HtmlPreview
+                        html={previewPage.contentHtml ?? ''}
                         className="prose prose-sm max-w-none rounded border border-border-hairline bg-white p-5 text-slate-800"
-                        dangerouslySetInnerHTML={{ __html: sanitizedPreviewHtml || '<p><em>(Empty page content)</em></p>' }}
                       />
                     </div>
                   </div>

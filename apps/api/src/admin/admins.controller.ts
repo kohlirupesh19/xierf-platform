@@ -7,10 +7,12 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
   Req,
+  UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
 import type { Request } from 'express';
@@ -26,8 +28,22 @@ import { ZodValidationPipe } from '../common/http';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { AuthService } from '../auth/auth.service';
+import { SuperAdminGuard } from '../auth/guards';
+
+const ROLE_PRECEDENCE: Record<string, number> = {
+  CHIEF_EDITOR: 90,
+  JOURNAL_ADMIN: 85,
+  MANAGING_EDITOR: 80,
+  EDITOR: 70,
+  EDITORIAL_BOARD: 60,
+  CONTENT_ADMIN: 50,
+  CONTENT_EDITOR: 40,
+  REVIEWER: 20,
+  AUTHOR: 0,
+};
 
 @Controller('admin/users')
+@UseGuards(SuperAdminGuard)
 @RequirePermissions(PERMISSIONS.ADMINS_MANAGE)
 export class AdminsController {
   constructor(
@@ -179,13 +195,16 @@ export class AdminsController {
         data: roles.map((r) => ({ userId: user.id, roleId: r.id })),
       });
       if (uniqueJournalIds.length > 0) {
-        const primaryRoleId = roles[0]?.id ?? null;
+        const bestRole =
+          [...roles].sort(
+            (a, b) => (ROLE_PRECEDENCE[b.name] ?? 10) - (ROLE_PRECEDENCE[a.name] ?? 10),
+          )[0] ?? roles[0];
         await tx.userJournalAssignment.createMany({
           data: uniqueJournalIds.map((journalId) => ({
             userId: user.id,
             journalId,
-            roleId: primaryRoleId,
-            designation: roles[0]?.displayName ?? null,
+            roleId: bestRole?.id ?? null,
+            designation: bestRole?.displayName ?? null,
             isActive: true,
             status: 'ACTIVE',
             assignedById: actor.id,
@@ -230,21 +249,45 @@ export class AdminsController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateAdminUserSchema))
-    body: { fullName?: string; isActive?: boolean; accountStatus?: string; roles?: string[] },
+    body: {
+      fullName?: string;
+      username?: string | null;
+      isActive?: boolean;
+      emailVerified?: boolean;
+      accountStatus?:
+        | 'ACTIVE'
+        | 'INVITED'
+        | 'PENDING_VERIFICATION'
+        | 'EMAIL_VERIFIED'
+        | 'PENDING_APPROVAL'
+        | 'SUSPENDED'
+        | 'DEACTIVATED'
+        | 'LOCKED'
+        | 'RECOVERY_PENDING';
+      roles?: string[];
+    },
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
     const target = await this.prisma.adminUser.findUnique({ where: { id } });
     if (!target) throw new NotFoundException('Administrator not found');
 
+    const willDeactivate =
+      body.isActive === false ||
+      (body.accountStatus !== undefined && body.accountStatus !== 'ACTIVE');
+
     if (target.isProtectedAccount) {
-      if (body.isActive === false || body.accountStatus === 'SUSPENDED') {
-        throw new ForbiddenException('Protected Super Administrator accounts cannot be suspended via ordinary user management.');
+      if (willDeactivate || body.emailVerified === false) {
+        throw new ForbiddenException(
+          'Protected Super Administrator accounts cannot be suspended, deactivated, or unverified via ordinary user management.',
+        );
       }
       if (body.roles && !body.roles.includes('SUPER_ADMIN')) {
-        throw new ForbiddenException('Protected Super Administrator role cannot be removed via ordinary user management.');
+        throw new ForbiddenException(
+          'Protected Super Administrator role cannot be removed via ordinary user management.',
+        );
       }
     }
     if (body.roles?.includes('SUPER_ADMIN') && !target.isProtectedAccount) {
@@ -256,8 +299,17 @@ export class AdminsController {
       }
     }
 
-    if (target.id === actor.id && body.isActive === false) {
-      throw new BadRequestException('You cannot deactivate your own account');
+    if (target.id === actor.id && willDeactivate) {
+      throw new BadRequestException('You cannot deactivate or suspend your own account');
+    }
+
+    if (body.username) {
+      const normalizedUsername = body.username.trim().toLowerCase();
+      const collision = await this.prisma.adminUser.findFirst({
+        where: { username: normalizedUsername, id: { not: id } },
+        select: { id: true },
+      });
+      if (collision) throw new ConflictException('That username is already taken');
     }
 
     const targetRoles = await this.prisma.userRole.findMany({
@@ -265,7 +317,7 @@ export class AdminsController {
       include: { role: { select: { name: true } } },
     });
     const isTargetSuperAdmin = targetRoles.some((ur) => ur.role.name === 'SUPER_ADMIN');
-    if (isTargetSuperAdmin && (body.isActive === false || body.accountStatus === 'SUSPENDED')) {
+    if (isTargetSuperAdmin && willDeactivate) {
       const otherActiveSuperAdmins = await this.prisma.userRole.count({
         where: {
           role: { name: 'SUPER_ADMIN' },
@@ -278,12 +330,36 @@ export class AdminsController {
       }
     }
 
+    const nextAccountStatus =
+      body.accountStatus !== undefined
+        ? body.accountStatus
+        : body.isActive === false
+          ? 'DEACTIVATED'
+          : body.isActive === true && target.accountStatus !== 'ACTIVE'
+            ? 'ACTIVE'
+            : undefined;
+    const nextIsActive =
+      nextAccountStatus !== undefined
+        ? nextAccountStatus === 'ACTIVE'
+        : body.isActive;
+
     await this.prisma.$transaction(async (tx) => {
       await tx.adminUser.update({
         where: { id },
         data: {
           ...(body.fullName !== undefined ? { fullName: body.fullName } : {}),
-          ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+          ...(body.username !== undefined
+            ? { username: body.username ? body.username.trim().toLowerCase() : null }
+            : {}),
+          ...(body.emailVerified !== undefined
+            ? {
+                emailVerified: body.emailVerified,
+                emailVerifiedAt: body.emailVerified ? target.emailVerifiedAt ?? new Date() : null,
+              }
+            : {}),
+          ...(nextAccountStatus !== undefined ? { accountStatus: nextAccountStatus } : {}),
+          ...(nextIsActive !== undefined ? { isActive: nextIsActive } : {}),
+          ...(nextAccountStatus === 'ACTIVE' ? { failedLoginAttempts: 0, lockedUntil: null } : {}),
         },
       });
 
@@ -301,8 +377,15 @@ export class AdminsController {
         });
       }
 
-      if (body.isActive === false) {
-        await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      if (willDeactivate || nextIsActive === false) {
+        await tx.session.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        await tx.authenticationChallenge.updateMany({
+          where: { userId: id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
       }
     });
 
@@ -321,7 +404,7 @@ export class AdminsController {
   }
 
   @Get(':id/journals')
-  async getJournalAssignments(@Param('id') id: string) {
+  async getJournalAssignments(@Param('id', ParseUUIDPipe) id: string) {
     const user = await this.prisma.adminUser.findUnique({
       where: { id },
       select: {
@@ -348,7 +431,7 @@ export class AdminsController {
 
   @Put(':id/journals')
   async setJournalAssignments(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(
       new ZodValidationPipe(
         z.object({
@@ -378,10 +461,13 @@ export class AdminsController {
       where: { userId: id },
       include: { role: { select: { id: true, name: true, displayName: true } } },
     });
-    const primaryRole = userRoles[0]?.role ?? null;
+    const nonAuthorRoles = userRoles
+      .map((ur) => ur.role)
+      .filter((r) => r.name !== 'AUTHOR' && r.name !== 'SUPER_ADMIN')
+      .sort((a, b) => (ROLE_PRECEDENCE[b.name] ?? 10) - (ROLE_PRECEDENCE[a.name] ?? 10));
+    const primaryRole = nonAuthorRoles[0] ?? userRoles[0]?.role ?? null;
 
     await this.prisma.$transaction(async (tx) => {
-      // End unselected assignments while preserving history
       await tx.userJournalAssignment.updateMany({
         where: {
           userId: id,
@@ -395,8 +481,11 @@ export class AdminsController {
           revokedReason: 'Removed via User & Accounts journal access settings',
         },
       });
-      // Upsert selected journal assignments as active
       for (const journalId of uniqueIds) {
+        const existing = await tx.userJournalAssignment.findUnique({
+          where: { userId_journalId: { userId: id, journalId } },
+          select: { roleId: true, status: true },
+        });
         await tx.userJournalAssignment.upsert({
           where: { userId_journalId: { userId: id, journalId } },
           create: {
@@ -411,9 +500,11 @@ export class AdminsController {
           update: {
             isActive: true,
             status: 'ACTIVE',
-            replacedAt: null,
-            revokedReason: null,
-            ...(primaryRole ? { roleId: primaryRole.id } : {}),
+            ...(existing?.status !== 'ACTIVE'
+              ? { replacedAt: null, revokedReason: null }
+              : {}),
+            // Preserve existing journal-specific roleId (e.g., CHIEF_EDITOR) when already set
+            ...(!existing?.roleId && primaryRole ? { roleId: primaryRole.id } : {}),
           },
         });
       }

@@ -26,9 +26,18 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { RevalidationService } from '../revalidation/revalidation.module';
-import { assertJournalAccess, CsrfGuard, PermissionsGuard, SessionAuthGuard, SuperAdminGuard } from '../auth/guards';
+import { CsrfGuard, PermissionsGuard, SessionAuthGuard, SuperAdminGuard } from '../auth/guards';
 import { SupervisoryService } from '../supervisory/supervisory.service';
-import { CurrentAdmin, RequirePermissions } from '../common/decorators';
+import { CurrentAdmin, RequirePermissions, type RequestAdminContext } from '../common/decorators';
+import {
+  JOURNAL_SCOPES,
+  assertJournalScope,
+  assertJournalUnchanged,
+  emergencyReasonFrom,
+  journalScopeWhere,
+} from '../common/journal-scope';
+import { assertLinkablePublicMedia } from '../common/media-ownership';
+import { assertPublishOnly } from '../supervisory/approval-snapshot';
 import { validateWithZod } from '../common/http';
 import { buildPublicMediaUrl } from '../common/media-url';
 
@@ -66,7 +75,7 @@ export class PublisherAdminController {
   @RequirePermissions(PERMISSIONS.PUBLISHER_MANAGE)
   async updatePublisher(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     const data = validateWithZod(updatePublisherSchema, body);
@@ -160,11 +169,11 @@ export class SpecialIssuesAdminController {
 
   @Get()
   @RequirePermissions(PERMISSIONS.SPECIAL_ISSUES_MANAGE)
-  async list(@Query('journalId') journalId?: string) {
+  async list(@CurrentAdmin() admin: RequestAdminContext, @Query('journalId') journalId?: string) {
     const rows = await this.prisma.specialIssue.findMany({
       where: {
         deletedAt: null,
-        ...(journalId ? { journalId } : {}),
+        ...journalScopeWhere(admin, JOURNAL_SCOPES.SPECIAL_ISSUES, journalId),
       },
       orderBy: [{ createdAt: 'desc' }],
       include: {
@@ -189,16 +198,21 @@ export class SpecialIssuesAdminController {
   @RequirePermissions(PERMISSIONS.SPECIAL_ISSUES_MANAGE)
   async create(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string; roles: string[]; assignedJournalIds?: string[] },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     this.supervisory.assertRoutineOrEmergency(
-      admin as never,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      admin,
+      emergencyReasonFrom(req),
       'create a special issue',
     );
     const data = validateWithZod(createSpecialIssueSchema, body);
-    assertJournalAccess(admin as never, data.journalId);
+    assertJournalScope(admin, data.journalId, JOURNAL_SCOPES.SPECIAL_ISSUES);
+    await this.supervisory.assertNotRestricted(admin, data.journalId, 'SPECIAL_ISSUE');
+    if (data.status === 'PUBLISHED') {
+      await this.supervisory.assertMayCreatePublished(data.journalId, 'SPECIAL_ISSUE');
+    }
+    await assertLinkablePublicMedia(this.prisma, data.bannerFileId, { journalIds: [data.journalId], kind: 'image' });
     const conflict = await this.prisma.specialIssue.findUnique({ where: { slug: data.slug } });
     if (conflict) throw new ConflictException('Special issue slug already exists');
 
@@ -219,6 +233,11 @@ export class SpecialIssuesAdminController {
       resourceId: created.id,
       ipAddress: req.ip,
     });
+    await this.supervisory.reviewLiveChange(
+      admin,
+      { journalId: created.journalId, type: 'SPECIAL_ISSUE', id: created.id, isLive: created.status === 'PUBLISHED' },
+      'Published on creation.',
+    );
     await this.revalidation.revalidatePaths(
       ['/', '/special-issues', `/journals/${created.journal.slug}`],
       ['special-issues', 'journals'],
@@ -232,12 +251,33 @@ export class SpecialIssuesAdminController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     const existing = await this.prisma.specialIssue.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException('Special issue not found');
+    if (!existing || existing.deletedAt) throw new NotFoundException('Special issue not found');
+    assertJournalScope(admin, existing.journalId, JOURNAL_SCOPES.SPECIAL_ISSUES);
+    this.supervisory.assertRoutineOrEmergency(admin, emergencyReasonFrom(req), 'modify a special issue');
+    await this.supervisory.assertNotRestricted(admin, existing.journalId, 'SPECIAL_ISSUE');
     const data = validateWithZod(updateSpecialIssueSchema, body);
+
+    assertJournalUnchanged(existing.journalId, data.journalId);
+    if (data.bannerFileId !== existing.bannerFileId) {
+      await assertLinkablePublicMedia(this.prisma, data.bannerFileId, {
+        journalIds: [existing.journalId],
+        kind: 'image',
+      });
+    }
+    if (data.status === 'PUBLISHED' && existing.status !== 'PUBLISHED' && existing.journalId) {
+      assertPublishOnly(existing, data);
+      await this.supervisory.assertApprovedForPublish(
+        admin,
+        existing.journalId,
+        'SPECIAL_ISSUE',
+        id,
+        emergencyReasonFrom(req),
+      );
+    }
 
     const updated = await this.prisma.specialIssue.update({
       where: { id },
@@ -263,6 +303,11 @@ export class SpecialIssuesAdminController {
       resourceId: id,
       ipAddress: req.ip,
     });
+    await this.supervisory.reviewLiveChange(
+      admin,
+      { journalId: updated.journalId, type: 'SPECIAL_ISSUE', id: updated.id, isLive: updated.status === 'PUBLISHED' },
+      'Changed while published.',
+    );
     await this.revalidation.revalidatePaths(
       ['/', '/special-issues', `/journals/${updated.journal.slug}`],
       ['special-issues', 'journals'],
@@ -275,9 +320,13 @@ export class SpecialIssuesAdminController {
   @RequirePermissions(PERMISSIONS.SPECIAL_ISSUES_MANAGE)
   async remove(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const existing = await this.prisma.specialIssue.findUnique({ where: { id }, select: { journalId: true } });
+    if (!existing) throw new NotFoundException('Special issue not found');
+    assertJournalScope(admin, existing.journalId, JOURNAL_SCOPES.SPECIAL_ISSUES);
+    await this.supervisory.assertNotRestricted(admin, existing.journalId, 'SPECIAL_ISSUE');
     await this.prisma.specialIssue.update({
       where: { id },
       data: { deletedAt: new Date(), status: 'ARCHIVED' },
@@ -307,11 +356,11 @@ export class CallsForPapersAdminController {
 
   @Get()
   @RequirePermissions(PERMISSIONS.CALLS_MANAGE)
-  async list(@Query('journalId') journalId?: string) {
+  async list(@CurrentAdmin() admin: RequestAdminContext, @Query('journalId') journalId?: string) {
     const rows = await this.prisma.callForPapers.findMany({
       where: {
         deletedAt: null,
-        ...(journalId ? { journalId } : {}),
+        ...journalScopeWhere(admin, JOURNAL_SCOPES.CALLS, journalId),
       },
       orderBy: [{ createdAt: 'desc' }],
       include: {
@@ -334,16 +383,21 @@ export class CallsForPapersAdminController {
   @RequirePermissions(PERMISSIONS.CALLS_MANAGE)
   async create(
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string; roles: string[]; assignedJournalIds?: string[] },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     this.supervisory.assertRoutineOrEmergency(
-      admin as never,
-      req.headers['x-emergency-intervention'] as string | undefined,
+      admin,
+      emergencyReasonFrom(req),
       'create a call for papers',
     );
     const data = validateWithZod(createCallForPapersSchema, body);
-    if (data.journalId) assertJournalAccess(admin as never, data.journalId);
+    const journalId = data.journalId ?? null;
+    assertJournalScope(admin, journalId, JOURNAL_SCOPES.CALLS);
+    await this.supervisory.assertNotRestricted(admin, journalId, 'CALL_FOR_PAPERS');
+    if (data.status === 'PUBLISHED') {
+      await this.supervisory.assertMayCreatePublished(journalId, 'CALL_FOR_PAPERS');
+    }
     const conflict = await this.prisma.callForPapers.findUnique({ where: { slug: data.slug } });
     if (conflict) throw new ConflictException('Call for papers slug already exists');
 
@@ -363,6 +417,11 @@ export class CallsForPapersAdminController {
       resourceId: created.id,
       ipAddress: req.ip,
     });
+    await this.supervisory.reviewLiveChange(
+      admin,
+      { journalId: created.journalId, type: 'CALL_FOR_PAPERS', id: created.id, isLive: created.status === 'PUBLISHED' },
+      'Published on creation.',
+    );
     await this.revalidation.revalidatePaths(
       ['/', '/calls-for-papers', ...(created.journal ? [`/journals/${created.journal.slug}`] : [])],
       ['calls'],
@@ -376,12 +435,27 @@ export class CallsForPapersAdminController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
     const existing = await this.prisma.callForPapers.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException('Call for papers not found');
+    if (!existing || existing.deletedAt) throw new NotFoundException('Call for papers not found');
+    assertJournalScope(admin, existing.journalId, JOURNAL_SCOPES.CALLS);
+    this.supervisory.assertRoutineOrEmergency(admin, emergencyReasonFrom(req), 'modify a call for papers');
+    await this.supervisory.assertNotRestricted(admin, existing.journalId, 'CALL_FOR_PAPERS');
     const data = validateWithZod(updateCallForPapersSchema, body);
+
+    assertJournalUnchanged(existing.journalId, data.journalId);
+    if (data.status === 'PUBLISHED' && existing.status !== 'PUBLISHED' && existing.journalId) {
+      assertPublishOnly(existing, data);
+      await this.supervisory.assertApprovedForPublish(
+        admin,
+        existing.journalId,
+        'CALL_FOR_PAPERS',
+        id,
+        emergencyReasonFrom(req),
+      );
+    }
 
     const updated = await this.prisma.callForPapers.update({
       where: { id },
@@ -407,6 +481,11 @@ export class CallsForPapersAdminController {
       resourceId: id,
       ipAddress: req.ip,
     });
+    await this.supervisory.reviewLiveChange(
+      admin,
+      { journalId: updated.journalId, type: 'CALL_FOR_PAPERS', id: updated.id, isLive: updated.status === 'PUBLISHED' },
+      'Changed while published.',
+    );
     await this.revalidation.revalidatePaths(
       ['/', '/calls-for-papers', ...(updated.journal ? [`/journals/${updated.journal.slug}`] : [])],
       ['calls'],
@@ -419,9 +498,13 @@ export class CallsForPapersAdminController {
   @RequirePermissions(PERMISSIONS.CALLS_MANAGE)
   async remove(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentAdmin() admin: { id: string; email: string },
+    @CurrentAdmin() admin: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const existing = await this.prisma.callForPapers.findUnique({ where: { id }, select: { journalId: true } });
+    if (!existing) throw new NotFoundException('Call for papers not found');
+    assertJournalScope(admin, existing.journalId, JOURNAL_SCOPES.CALLS);
+    await this.supervisory.assertNotRestricted(admin, existing.journalId, 'CALL_FOR_PAPERS');
     await this.prisma.callForPapers.update({
       where: { id },
       data: { deletedAt: new Date(), status: 'ARCHIVED' },

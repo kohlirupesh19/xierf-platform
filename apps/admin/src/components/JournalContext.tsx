@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
+import { SELECTED_JOURNAL_STORAGE_KEY as STORAGE_KEY } from '@/lib/storage-keys';
 import { useAuth } from './AuthContext';
 
 export interface AdminJournalContextItem {
@@ -25,7 +26,6 @@ interface JournalContextValue {
   refreshJournals: () => Promise<void>;
 }
 
-const STORAGE_KEY = 'xierf_admin_journal_slug';
 
 const JournalContext = createContext<JournalContextValue>({
   journals: [],
@@ -39,13 +39,16 @@ const JournalContext = createContext<JournalContextValue>({
 
 export function JournalProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
+  // Journals depend on who is signed in, not on each session re-check that returns the same person.
+  const userId = user?.id ?? null;
   const [journals, setJournals] = useState<AdminJournalContextItem[]>([]);
   const [selectedSlug, setSelectedSlugState] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const refreshJournals = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
       setJournals([]);
+      setSelectedSlugState(null);
       return;
     }
     setLoading(true);
@@ -70,7 +73,7 @@ export function JournalProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     void refreshJournals();

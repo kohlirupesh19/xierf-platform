@@ -8,10 +8,12 @@ import {
   HttpStatus,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
   Req,
+  UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PERMISSIONS } from '@ijfma/shared-types';
@@ -23,12 +25,15 @@ import {
   type RequestAdminContext,
 } from '../common/decorators';
 import { ZodValidationPipe } from '../common/http';
+import { parsePage } from '../common/query';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
 import { MailerService } from '../mailer/mailer.module';
 import { AuthService } from '../auth/auth.service';
+import { SuperAdminGuard } from '../auth/guards';
 
 @Controller('admin/security')
+@UseGuards(SuperAdminGuard)
 @RequirePermissions(PERMISSIONS.ADMINS_MANAGE)
 export class SecurityController {
   constructor(
@@ -65,6 +70,17 @@ export class SecurityController {
 
     if (nextPolicy !== 'OPTIONAL' && !nextAllowEmailOtp && !nextAllowTotp) {
       throw new BadRequestException('At least one MFA method must remain enabled when MFA is required.');
+    }
+
+    if (!nextAllowEmailOtp) {
+      const otpOnlyAdmins = await this.prisma.adminUser.count({
+        where: { isActive: true, authenticationPolicy: 'EMAIL_OTP_ONLY' },
+      });
+      if (otpOnlyAdmins > 0) {
+        throw new BadRequestException(
+          'Email OTP cannot be disabled globally while passwordless EMAIL_OTP_ONLY Super Administrators exist.',
+        );
+      }
     }
 
     const updated = await this.prisma.authSecuritySettings.upsert({
@@ -171,10 +187,19 @@ export class SecurityController {
 
   @Patch('users/:id')
   async updateUserSecurity(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(adminSecurityUserUpdateSchema))
     body: {
-      accountStatus?: 'ACTIVE' | 'PENDING_VERIFICATION' | 'SUSPENDED' | 'LOCKED';
+      accountStatus?:
+        | 'ACTIVE'
+        | 'INVITED'
+        | 'PENDING_VERIFICATION'
+        | 'EMAIL_VERIFIED'
+        | 'PENDING_APPROVAL'
+        | 'SUSPENDED'
+        | 'DEACTIVATED'
+        | 'LOCKED'
+        | 'RECOVERY_PENDING';
       emailVerified?: boolean;
       mustChangePassword?: boolean;
       requireMfaReenroll?: boolean;
@@ -185,22 +210,54 @@ export class SecurityController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const target = await this.prisma.adminUser.findUnique({ where: { id } });
+    const target = await this.prisma.adminUser.findUnique({
+      where: { id },
+      include: { userRoles: { include: { role: { select: { name: true } } } } },
+    });
     if (!target) throw new NotFoundException('User not found');
 
-    if (target.isProtectedAccount && body.accountStatus === 'SUSPENDED') {
-      throw new ForbiddenException('Protected Super Administrator accounts cannot be suspended via ordinary security management.');
+    const willDisable = body.accountStatus !== undefined && body.accountStatus !== 'ACTIVE';
+
+    if (target.isProtectedAccount) {
+      if (
+        willDisable ||
+        body.emailVerified === false ||
+        body.mustChangePassword === true ||
+        body.requireMfaReenroll === true
+      ) {
+        throw new ForbiddenException(
+          'Protected Super Administrator accounts cannot be deactivated, unverified, or forced into password rotation via ordinary security management.',
+        );
+      }
     }
 
-    if (target.id === actor.id && body.accountStatus === 'SUSPENDED') {
-      throw new BadRequestException('You cannot suspend your own account.');
+    if (target.id === actor.id && willDisable) {
+      throw new BadRequestException('You cannot suspend or deactivate your own account.');
+    }
+
+    const isTargetSuperAdmin = target.userRoles.some((ur) => ur.role.name === 'SUPER_ADMIN');
+    if (isTargetSuperAdmin && willDisable) {
+      const otherActiveSuperAdmins = await this.prisma.userRole.count({
+        where: {
+          role: { name: 'SUPER_ADMIN' },
+          userId: { not: id },
+          user: { isActive: true, accountStatus: 'ACTIVE' },
+        },
+      });
+      if (otherActiveSuperAdmins < 1) {
+        throw new BadRequestException('Cannot deactivate the last active Super Administrator.');
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
       const updateData: Record<string, unknown> = {};
       if (body.accountStatus !== undefined) {
         updateData.accountStatus = body.accountStatus;
-        updateData.isActive = body.accountStatus !== 'SUSPENDED';
+        updateData.isActive = body.accountStatus === 'ACTIVE';
+        if (body.accountStatus === 'ACTIVE') {
+          updateData.failedLoginAttempts = 0;
+          updateData.lockedUntil = null;
+        }
       }
       if (body.emailVerified !== undefined) {
         updateData.emailVerified = body.emailVerified;
@@ -215,22 +272,31 @@ export class SecurityController {
       if (body.unlockAccount) {
         updateData.failedLoginAttempts = 0;
         updateData.lockedUntil = null;
-        if (target.accountStatus === 'LOCKED') updateData.accountStatus = 'ACTIVE';
+        if (target.accountStatus === 'LOCKED') {
+          updateData.accountStatus = 'ACTIVE';
+          updateData.isActive = true;
+        }
       }
       if (body.resetMfa) {
         updateData.twoFactorEnabled = false;
         updateData.twoFactorSecretEnc = null;
-        updateData.requireMfaReenroll = true;
+        if (target.authenticationPolicy !== 'EMAIL_OTP_ONLY') {
+          updateData.requireMfaReenroll = true;
+        }
         await tx.mfaMethod.deleteMany({ where: { userId: id } });
         await tx.recoveryCode.deleteMany({ where: { userId: id } });
       }
       if (Object.keys(updateData).length > 0) {
         await tx.adminUser.update({ where: { id }, data: updateData });
       }
-      if (body.revokeSessions || body.accountStatus === 'SUSPENDED') {
+      if (body.revokeSessions || body.resetMfa || willDisable) {
         await tx.session.updateMany({
           where: { userId: id, revokedAt: null },
           data: { revokedAt: new Date() },
+        });
+        await tx.authenticationChallenge.updateMany({
+          where: { userId: id, consumedAt: null },
+          data: { consumedAt: new Date() },
         });
       }
     });
@@ -257,8 +323,7 @@ export class SecurityController {
     @Query('page') pageStr?: string,
     @Query('limit') limitStr?: string,
   ) {
-    const page = Math.max(1, Number(pageStr) || 1);
-    const limit = Math.min(100, Math.max(1, Number(limitStr) || 30));
+    const { page, limit, skip } = parsePage(pageStr, limitStr, { defaultLimit: 30, maxLimit: 100 });
     const where: Record<string, unknown> = {
       OR: [{ action: { startsWith: 'auth.' } }, { action: { startsWith: 'admin_security.' } }],
     };
@@ -274,7 +339,7 @@ export class SecurityController {
       this.prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
       }),
     ]);

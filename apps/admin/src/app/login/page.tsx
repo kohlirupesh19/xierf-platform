@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
+import { SessionEndedNotice } from '@/components/SessionEndedNotice';
 import { getHomeForRoles } from '@/lib/role-routing';
 
 interface LoginResponse {
@@ -86,6 +87,7 @@ export default function LoginPage() {
           </p>
         </div>
 
+        <SessionEndedNotice />
         {error && (
           <div
             role="alert"

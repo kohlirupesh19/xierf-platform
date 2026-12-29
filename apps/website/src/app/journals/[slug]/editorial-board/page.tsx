@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { ExternalLink, Mail, Users } from 'lucide-react';
 import { EDITORIAL_ROLE_LABELS, EDITORIAL_ROLE_ORDER } from '@ijfma/shared-types';
 import { getJournalBoard, getPublicJournal } from '@/lib/api';
+import { mailtoHref, orcidHref } from '@/lib/urls';
 import { JournalSubNav } from '@/components/JournalSubNav';
 import { EditorialProfileImage } from '@/components/EditorialProfileImage';
 
@@ -53,13 +54,13 @@ export default async function JournalEditorialBoardPage({ params }: { params: Pr
                             </p>
                           )}
                           <div className="mt-3 flex flex-wrap gap-3 font-sans text-xs">
-                            {m.orcidUrl && (
-                              <a href={m.orcidUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-blue hover:underline">
+                            {orcidHref(m.orcidUrl) && (
+                              <a href={orcidHref(m.orcidUrl) ?? undefined} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-blue hover:underline">
                                 ORCID <ExternalLink className="h-3 w-3" aria-hidden="true" />
                               </a>
                             )}
-                            {m.publicEmail && (
-                              <a href={`mailto:${m.publicEmail}`} className="inline-flex items-center gap-1 text-navy-900 hover:underline">
+                            {mailtoHref(m.publicEmail) && (
+                              <a href={mailtoHref(m.publicEmail) ?? undefined} className="inline-flex items-center gap-1 text-navy-900 hover:underline">
                                 <Mail className="h-3 w-3" aria-hidden="true" /> Email
                               </a>
                             )}

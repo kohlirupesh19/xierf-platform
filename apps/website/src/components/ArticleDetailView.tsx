@@ -14,7 +14,10 @@ import {
   type PublicArticleDetail,
 } from '@ijfma/shared-types';
 import { formatDate, SITE_URL } from '@/lib/api';
+import { publicationBreadcrumbs, publicationIdentity } from '@/lib/publication-identity';
+import { doiHref, downloadHref, orcidHref, safeHttpUrl } from '@/lib/urls';
 import { Breadcrumbs } from './Breadcrumbs';
+import { JsonLd } from './JsonLd';
 import { ArticleActionBar } from './ArticleActionBar';
 import { CitationExporter } from './CitationExporter';
 import { ArticleListItem } from './ArticleListItem';
@@ -31,7 +34,10 @@ export function ArticleDetailView({
   isPreview?: boolean;
   previewStatus?: string;
 }) {
-  const extended = article as PublicArticleDetail & { retractionNotice?: string | null };
+  const identity = publicationIdentity(article.journal, settings);
+  const pdfUrl = safeHttpUrl(article.pdfUrl);
+  const pdfDownloadUrl = downloadHref(article.pdfUrl);
+  const issns = [identity.issnOnline, identity.issnPrint].filter(Boolean);
 
   const jsonLd = !isPreview
     ? {
@@ -47,8 +53,8 @@ export function ArticleDetailView({
         })),
         isPartOf: {
           '@type': 'Periodical',
-          name: settings.journalName,
-          issn: settings.issnOnline ?? undefined,
+          name: identity.name,
+          issn: issns.length > 0 ? issns : undefined,
         },
         keywords: article.keywords.join(', '),
         identifier: article.doi ? `https://doi.org/${article.doi}` : undefined,
@@ -57,16 +63,16 @@ export function ArticleDetailView({
     : null;
 
   const breadcrumbItems = [
-    { label: 'Home', href: '/' },
+    ...publicationBreadcrumbs(identity),
     ...(article.issue
       ? [
-          { label: 'Issues', href: '/archives' },
+          { label: 'Issues', href: `${identity.homeHref ?? ''}/archives` },
           {
             label: `Vol. ${article.issue.volumeNumber}, Issue ${article.issue.issueNumber} (${article.issue.publicationYear})`,
             href: `/issue/${article.issue.slug}`,
           },
         ]
-      : [{ label: 'Articles', href: '/articles' }]),
+      : [{ label: 'Articles', href: `${identity.homeHref ?? ''}/articles` }]),
     {
       label: article.title.length > 56 ? `${article.title.slice(0, 56)}…` : article.title,
       href: `/article/${article.slug}`,
@@ -92,10 +98,7 @@ export function ArticleDetailView({
   return (
     <div>
       {jsonLd && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
+        <JsonLd data={jsonLd} />
       )}
 
       {isPreview && (
@@ -103,7 +106,7 @@ export function ArticleDetailView({
           role="status"
           className="border-b border-gold-500 bg-gold-100 px-4 py-2.5 text-center font-sans text-xs font-medium text-navy-900"
         >
-          ADMINISTRATOR DRAFT PREVIEW ({previewStatus || article.status}) — Rendered with the live IJFMA article layout. Not publicly indexed or accessible without an authorized preview token.
+          ADMINISTRATOR DRAFT PREVIEW ({previewStatus || article.status}) — Rendered with the live article layout. Not publicly indexed or accessible without an authorized preview token.
         </div>
       )}
 
@@ -115,6 +118,13 @@ export function ArticleDetailView({
       </div>
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
+        {article.isCorrected && article.correctionNotice && (
+          <div role="note" className="mb-8 rounded border border-gold-500 bg-gold-100 p-4 text-navy-900">
+            <p className="font-sans text-xs font-semibold uppercase tracking-[0.05em]">Correction</p>
+            <p className="mt-1 whitespace-pre-line font-body text-sm">{article.correctionNotice}</p>
+          </div>
+        )}
+
         {article.status === 'RETRACTED' && (
           <div
             role="alert"
@@ -126,7 +136,7 @@ export function ArticleDetailView({
                 Retracted Article
               </p>
               <p className="mt-1 font-body text-sm">
-                {extended.retractionNotice ||
+                {article.retractionNotice ||
                   'This article has been formally retracted. It remains visible solely to preserve the transparency of the scholarly record.'}
               </p>
             </div>
@@ -166,9 +176,9 @@ export function ArticleDetailView({
                           {idx + 1}
                           {a.isCorresponding ? '*' : ''}
                         </sup>
-                        {a.orcid && (
+                        {orcidHref(a.orcid) && (
                           <a
-                            href={a.orcid.startsWith('http') ? a.orcid : `https://orcid.org/${a.orcid}`}
+                            href={orcidHref(a.orcid) ?? undefined}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="ml-1 font-sans text-[10px] font-semibold text-accent-blue hover:underline"
@@ -224,7 +234,7 @@ export function ArticleDetailView({
                     <span>
                       <strong className="text-ink">DOI:</strong>{' '}
                       <a
-                        href={`https://doi.org/${article.doi}`}
+                        href={doiHref(article.doi)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-accent-blue hover:underline"
@@ -239,8 +249,9 @@ export function ArticleDetailView({
 
             <ArticleActionBar
               title={article.title}
-              pdfUrl={article.pdfUrl}
+              pdfDownloadUrl={pdfDownloadUrl}
               doi={article.doi}
+              shareable={!isPreview}
             />
 
             <div className="space-y-8 pt-7">
@@ -284,7 +295,7 @@ export function ArticleDetailView({
               )}
 
               {/* Full-Text PDF Preview */}
-              {article.pdfUrl && (
+              {pdfUrl && (
                 <section aria-labelledby="pdf-viewer-heading" className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2
@@ -294,7 +305,7 @@ export function ArticleDetailView({
                       Full-Text Manuscript (PDF)
                     </h2>
                     <a
-                      href={article.pdfUrl}
+                      href={pdfUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 font-sans text-xs font-medium text-accent-blue hover:underline"
@@ -305,7 +316,7 @@ export function ArticleDetailView({
                   </div>
                   <div className="overflow-hidden rounded border border-border-hairline bg-surface">
                     <iframe
-                      src={article.pdfUrl}
+                      src={pdfUrl}
                       title={`Full-text PDF for ${article.title}`}
                       className="h-[600px] w-full"
                     />
@@ -336,7 +347,7 @@ export function ArticleDetailView({
                           <>
                             {' '}
                             <a
-                              href={`https://doi.org/${ref.doi}`}
+                              href={doiHref(ref.doi)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-accent-blue hover:underline"
@@ -345,11 +356,11 @@ export function ArticleDetailView({
                             </a>
                           </>
                         )}
-                        {!ref.doi && ref.url && (
+                        {!ref.doi && safeHttpUrl(ref.url) && (
                           <>
                             {' '}
                             <a
-                              href={ref.url}
+                              href={safeHttpUrl(ref.url) ?? undefined}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-accent-blue hover:underline"
@@ -395,9 +406,9 @@ export function ArticleDetailView({
           <aside className="space-y-6 lg:sticky lg:top-24 lg:col-span-4">
             {/* Primary Download Box */}
             <div className="rounded border border-border-hairline bg-white p-5">
-              {article.pdfUrl ? (
+              {pdfDownloadUrl ? (
                 <a
-                  href={`${article.pdfUrl}?download=1`}
+                  href={pdfDownloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex w-full items-center justify-center gap-2 rounded bg-navy-900 px-4 py-2.5 font-sans text-sm font-medium text-white transition-colors hover:bg-navy-800"
@@ -421,7 +432,7 @@ export function ArticleDetailView({
                     {article.supplementaryFiles.map((f) => (
                       <li key={f.id}>
                         <a
-                          href={`${f.fileUrl}?download=1`}
+                          href={downloadHref(f.fileUrl) ?? undefined}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-accent-blue hover:underline"
@@ -457,6 +468,18 @@ export function ArticleDetailView({
                 Article Information
               </h2>
               <dl className="mt-3 space-y-2.5 font-sans text-xs">
+                <div className="flex justify-between gap-4">
+                  <dt className="text-ink-muted">Journal</dt>
+                  <dd className="text-right font-medium text-ink">
+                    {identity.homeHref ? (
+                      <Link href={identity.homeHref} className="text-accent-blue hover:underline">
+                        {identity.name}
+                      </Link>
+                    ) : (
+                      identity.name
+                    )}
+                  </dd>
+                </div>
                 {article.publicationDate && (
                   <div className="flex justify-between gap-4">
                     <dt className="text-ink-muted">Published</dt>
@@ -506,7 +529,7 @@ export function ArticleDetailView({
                     <dt className="text-ink-muted">DOI</dt>
                     <dd className="text-right">
                       <a
-                        href={`https://doi.org/${article.doi}`}
+                        href={doiHref(article.doi)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="break-all text-accent-blue hover:underline"

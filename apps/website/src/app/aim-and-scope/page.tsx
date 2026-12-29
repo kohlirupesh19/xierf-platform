@@ -2,7 +2,7 @@ import {
   ARTICLE_TYPE_DESCRIPTIONS,
   RESEARCH_SCOPE_CATEGORIES,
 } from '@ijfma/shared-types';
-import { getJournalSettings, listPublishedPages } from '@/lib/api';
+import { getJournalSettings, listMainWebsitePolicies } from '@/lib/api';
 import { PolicyLayout } from '@/components/PolicyLayout';
 import { ResearchDomainImage } from '@/components/ResearchDomainImage';
 
@@ -16,7 +16,7 @@ export const metadata = {
 export default async function AimAndScopePage() {
   const [settings, pages] = await Promise.all([
     getJournalSettings(),
-    listPublishedPages(),
+    listMainWebsitePolicies(),
   ]);
 
   return (

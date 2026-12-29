@@ -4,11 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronDown, Menu, Search, X } from 'lucide-react';
-import {
-  getPublicPageHref,
-  type JournalSettingsPublic,
-  type PublicPageNavItem,
-} from '@ijfma/shared-types';
+import type { JournalSettingsPublic } from '@ijfma/shared-types';
+import type { PublicMainSitePolicy } from '@/lib/api';
+import { commonPolicyLinks } from '@/lib/policy-links';
+import { useHoverMenu } from './useHoverMenu';
 
 interface NavDropdownGroup {
   id: 'about' | 'journals' | 'policies' | 'initiatives';
@@ -16,47 +15,7 @@ interface NavDropdownGroup {
   items: Array<{ label: string; href: string }>;
 }
 
-// Journal-specific policies belong exclusively on /journals/[slug]/policies/[policySlug].
-const JOURNAL_ONLY_POLICY_SLUGS = new Set([
-  'about-the-journal',
-  'journal-information',
-  'editorial-board',
-  'publication-ethics',
-  'peer-review-policy',
-  'plagiarism-policy',
-  'research-integrity',
-  'research-misconduct',
-  'authorship-and-contributions',
-  'conflict-of-interest',
-  'retraction-and-corrections',
-  'complaints-and-appeals',
-  'ai-use-and-disclosure-policy',
-  'data-availability-and-reproducibility',
-  'human-and-animal-research-ethics',
-  'informed-consent',
-  'copyright-and-licensing',
-  'open-access-policy',
-  'author-guidelines',
-  'manuscript-preparation',
-  'publication-workflow',
-  'faq',
-]);
-
-function buildDropdownGroups(pages: PublicPageNavItem[]): NavDropdownGroup[] {
-  const commonPolicyPages = pages
-    .filter(
-      (p) =>
-        (p.category === 'POLICY' || p.category === 'GENERAL') &&
-        !JOURNAL_ONLY_POLICY_SLUGS.has(p.slug),
-    )
-    .sort((a, b) => a.displayOrder - b.displayOrder || a.title.localeCompare(b.title))
-    .map((p) => ({ label: p.title, href: getPublicPageHref(p.slug) }));
-
-  const fallbackPolicies = [
-    { label: 'Privacy Policy', href: '/policies/privacy-policy' },
-    { label: 'Disclaimer & Terms', href: '/policies/disclaimer' },
-  ];
-
+function buildDropdownGroups(pages: PublicMainSitePolicy[]): NavDropdownGroup[] {
   return [
     {
       id: 'about',
@@ -83,7 +42,7 @@ function buildDropdownGroups(pages: PublicPageNavItem[]): NavDropdownGroup[] {
     {
       id: 'policies',
       label: 'Policies',
-      items: commonPolicyPages.length > 0 ? commonPolicyPages : fallbackPolicies,
+      items: commonPolicyLinks(pages),
     },
     {
       id: 'initiatives',
@@ -102,12 +61,12 @@ export function JournalHeader({
   pages = [],
 }: {
   settings: JournalSettingsPublic;
-  pages?: PublicPageNavItem[];
+  pages?: PublicMainSitePolicy[];
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const isJournalSite = /^\/journals\/[^/]+/.test(pathname) && pathname !== '/journals/compare';
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const { openMenu, closeMenu, toggleMenu, hoverProps } = useHoverMenu();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -119,10 +78,10 @@ export function JournalHeader({
   const dropdownGroups = useMemo(() => buildDropdownGroups(pages), [pages]);
 
   useEffect(() => {
-    setOpenMenu(null);
+    closeMenu();
     setMobileOpen(false);
     setSearchOpen(false);
-  }, [pathname]);
+  }, [pathname, closeMenu]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -134,12 +93,12 @@ export function JournalHeader({
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
+        closeMenu();
       }
     }
     function handleEsc(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        setOpenMenu(null);
+        closeMenu();
         setMobileOpen(false);
         setSearchOpen(false);
       }
@@ -150,7 +109,7 @@ export function JournalHeader({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, []);
+  }, [closeMenu]);
 
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
@@ -290,21 +249,20 @@ export function JournalHeader({
               </Link>
             </li>
 
-            {dropdownGroups.slice(0, 3).map((group) => {
+            {dropdownGroups.map((group) => {
               const isOpen = openMenu === group.id;
               const isGroupActive = group.items.some((i) => isNavItemActive(i.href));
               return (
                 <li
                   key={group.id}
                   className="relative"
-                  onMouseEnter={() => setOpenMenu(group.id)}
-                  onMouseLeave={() => setOpenMenu((cur) => (cur === group.id ? null : cur))}
+                  {...hoverProps(group.id)}
                 >
                   <button
                     type="button"
                     aria-expanded={isOpen}
                     aria-controls={`nav-dropdown-${group.id}`}
-                    onClick={() => setOpenMenu(isOpen ? null : group.id)}
+                    onClick={() => toggleMenu(group.id)}
                     className={`inline-flex items-center gap-1 rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
                       isGroupActive
                         ? 'bg-[#D8FD34] font-bold text-[#050505]'
@@ -315,74 +273,29 @@ export function JournalHeader({
                     <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   {isOpen && (
-                    <ul
-                      id={`nav-dropdown-${group.id}`}
-                      className="absolute left-0 top-full z-50 mt-1 max-h-[75vh] min-w-[16rem] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-[#FFFFFF] p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)]"
-                    >
-                      {group.items.map((item) => (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            className={`block rounded-[8px] px-3.5 py-2 font-sans text-[14px] transition-colors ${
-                              pathname === item.href
-                                ? 'bg-[#D8FD34] font-bold text-[#050505]'
-                                : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
-                            }`}
-                          >
-                            {item.label}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-
-            {dropdownGroups.slice(3).map((group) => {
-              const isOpen = openMenu === group.id;
-              const isGroupActive = group.items.some((i) => isNavItemActive(i.href));
-              return (
-                <li
-                  key={group.id}
-                  className="relative"
-                  onMouseEnter={() => setOpenMenu(group.id)}
-                  onMouseLeave={() => setOpenMenu((cur) => (cur === group.id ? null : cur))}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={`nav-dropdown-${group.id}`}
-                    onClick={() => setOpenMenu(isOpen ? null : group.id)}
-                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-2 font-sans text-[12px] font-medium uppercase tracking-[0.04em] transition-colors ${
-                      isGroupActive
-                        ? 'bg-[#D8FD34] font-bold text-[#050505]'
-                        : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
-                    }`}
-                  >
-                    <span>{group.label}</span>
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  {isOpen && (
-                    <ul
-                      id={`nav-dropdown-${group.id}`}
-                      className="absolute left-0 top-full z-50 mt-1 max-h-[75vh] min-w-[16rem] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-[#FFFFFF] p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)]"
-                    >
-                      {group.items.map((item) => (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            className={`block rounded-[8px] px-3.5 py-2 font-sans text-[14px] transition-colors ${
-                              pathname === item.href
-                                ? 'bg-[#D8FD34] font-bold text-[#050505]'
-                                : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
-                            }`}
-                          >
-                            {item.label}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
+                    // Padding, not margin: the space above the list must still count as hovering the menu.
+                    <div className="absolute left-0 top-full z-50 pt-1">
+                      <ul
+                        id={`nav-dropdown-${group.id}`}
+                        className="max-h-[75vh] min-w-[16rem] overflow-y-auto rounded-[12px] border border-[#E5E5E5] bg-[#FFFFFF] p-1.5 shadow-[0_12px_32px_rgba(5,5,5,0.12)]"
+                      >
+                        {group.items.map((item) => (
+                          <li key={item.href}>
+                            <Link
+                              href={item.href}
+                              onClick={closeMenu}
+                              className={`block rounded-[8px] px-3.5 py-2 font-sans text-[14px] transition-colors ${
+                                pathname === item.href
+                                  ? 'bg-[#D8FD34] font-bold text-[#050505]'
+                                  : 'text-[#303030] hover:bg-[#F6F6F6] hover:text-[#050505]'
+                              }`}
+                            >
+                              {item.label}
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </li>
               );

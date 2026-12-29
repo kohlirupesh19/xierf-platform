@@ -3,9 +3,11 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -16,11 +18,13 @@ import { assertSuperAdmin, SuperAdminGuard } from '../auth/guards';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
+import { z } from 'zod';
 import { EDITORIAL_ROLE_ORDER, PERMISSIONS } from '@ijfma/shared-types';
 import {
   createAnnouncementSchema,
   createEditorialMemberSchema,
   createPageSchema,
+  editorialAssignmentSchema,
   reorderEditorialMembersSchema,
   updateAnnouncementSchema,
   updateEditorialMemberSchema,
@@ -38,9 +42,28 @@ import { buildPublicMediaUrl } from '../common/media-url';
 import { sanitizeCmsHtml } from '../common/security';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.module';
+import {
+  JOURNAL_SCOPES,
+  accessibleJournalIds,
+  assertJournalScope,
+  journalScopeWhere,
+} from '../common/journal-scope';
+import { assertLinkablePublicMedia } from '../common/media-ownership';
 import { RevalidationService } from '../revalidation/revalidation.module';
 
 // --- Editorial Board ---
+
+const assignMemberSchema = editorialAssignmentSchema
+  .pick({ journalId: true })
+  .extend({
+    memberId: z.string().uuid(),
+    role: editorialAssignmentSchema.shape.role.optional(),
+    displayOrder: z.coerce.number().int().min(0).optional(),
+    isPublished: z.boolean().optional(),
+  });
+type AssignMemberInput = z.infer<typeof assignMemberSchema>;
+
+const MEMBER_CREATED_ACTION = 'editorial.member_created';
 
 @Controller('admin/editorial-board')
 @RequirePermissions(PERMISSIONS.EDITORIAL_MANAGE)
@@ -56,10 +79,40 @@ export class EditorialBoardController {
     return this.config.get<string>('API_PUBLIC_URL') || `http://localhost:${this.config.get<string>('PORT') || 4000}`;
   }
 
+  /**
+   * Board profiles are shared. Journal staff may change one only when every appointment is on their own
+   * journals; a profile without appointments belongs to the publisher, or to the person who just created it.
+   */
+  private async assertManagesMembers(actor: RequestAdminContext, memberIds: string[]): Promise<void> {
+    const accessibleIds = accessibleJournalIds(actor, JOURNAL_SCOPES.EDITORIAL_BOARD);
+    if (accessibleIds === null) return;
+    const ids = Array.from(new Set(memberIds));
+    const appointments = await this.prisma.journalEditorialAssignment.findMany({
+      where: { memberId: { in: ids } },
+      select: { memberId: true, journalId: true },
+    });
+    if (accessibleIds.length === 0 || appointments.some((a) => !accessibleIds.includes(a.journalId))) {
+      throw new ForbiddenException(
+        'This board member also serves on a journal you do not manage. Ask a publisher administrator to make the change.',
+      );
+    }
+    const appointed = new Set(appointments.map((a) => a.memberId));
+    const unappointed = ids.filter((id) => !appointed.has(id));
+    if (unappointed.length === 0) return;
+    const createdByActor = await this.prisma.auditLog.findMany({
+      where: { actorId: actor.id, action: MEMBER_CREATED_ACTION, resourceId: { in: unappointed } },
+      select: { resourceId: true },
+    });
+    if (new Set(createdByActor.map((entry) => entry.resourceId)).size !== unappointed.length) {
+      throw new ForbiddenException('This profile belongs to the publisher. Ask a publisher administrator to make the change.');
+    }
+  }
+
   @Get()
-  async list(@Query('journalId') journalId?: string) {
+  async list(@CurrentAdmin() actor: RequestAdminContext, @Query('journalId') journalId?: string) {
     const base = this.getApiBaseUrl();
     if (journalId) {
+      assertJournalScope(actor, journalId, JOURNAL_SCOPES.EDITORIAL_BOARD);
       const assignments = await this.prisma.journalEditorialAssignment.findMany({
         where: { journalId, member: { deletedAt: null } },
         orderBy: [{ displayOrder: 'asc' }],
@@ -90,11 +143,16 @@ export class EditorialBoardController {
       };
     }
 
+    const accessibleIds = accessibleJournalIds(actor, JOURNAL_SCOPES.EDITORIAL_BOARD);
     const members = await this.prisma.editorialBoardMember.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(accessibleIds === null ? {} : { assignments: { some: { journalId: { in: accessibleIds } } } }),
+      },
       orderBy: [{ displayOrder: 'asc' }, { fullName: 'asc' }],
       include: {
         assignments: {
+          ...(accessibleIds === null ? {} : { where: { journalId: { in: accessibleIds } } }),
           include: { journal: { select: { id: true, acronym: true, slug: true, name: true } } },
         },
       },
@@ -116,18 +174,15 @@ export class EditorialBoardController {
 
   @Post('assignments')
   async assignToJournal(
-    @Body()
-    body: {
-      journalId: string;
-      memberId: string;
-      role?: Prisma.EditorialBoardMemberUncheckedCreateInput['role'];
-      displayOrder?: number;
-      isPublished?: boolean;
-    },
+    @Body(new ZodValidationPipe(assignMemberSchema)) body: AssignMemberInput,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const member = await this.prisma.editorialBoardMember.findUnique({ where: { id: body.memberId } });
+    assertJournalScope(actor, body.journalId, JOURNAL_SCOPES.EDITORIAL_BOARD);
+    await this.assertManagesMembers(actor, [body.memberId]);
+    const member = await this.prisma.editorialBoardMember.findFirst({
+      where: { id: body.memberId, deletedAt: null },
+    });
     if (!member) throw new NotFoundException('Editorial member not found');
     const journal = await this.prisma.journal.findUnique({ where: { id: body.journalId } });
     if (!journal) throw new NotFoundException('Journal not found');
@@ -169,11 +224,12 @@ export class EditorialBoardController {
 
   @Delete('assignments/:journalId/:memberId')
   async unassignFromJournal(
-    @Param('journalId') journalId: string,
-    @Param('memberId') memberId: string,
+    @Param('journalId', ParseUUIDPipe) journalId: string,
+    @Param('memberId', ParseUUIDPipe) memberId: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    assertJournalScope(actor, journalId, JOURNAL_SCOPES.EDITORIAL_BOARD);
     const journal = await this.prisma.journal.findUnique({ where: { id: journalId }, select: { slug: true } });
     await this.prisma.journalEditorialAssignment.deleteMany({ where: { journalId, memberId } });
     await this.audit.log({
@@ -202,11 +258,16 @@ export class EditorialBoardController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    const accessibleIds = accessibleJournalIds(actor, JOURNAL_SCOPES.EDITORIAL_BOARD);
+    if (accessibleIds?.length === 0) {
+      throw new ForbiddenException('You do not manage an editorial board on any journal.');
+    }
+    await assertLinkablePublicMedia(this.prisma, body.photoFileId, { journalIds: accessibleIds, kind: 'image' });
     const created = await this.prisma.editorialBoardMember.create({ data: body });
     await this.audit.log({
       actorId: actor.id,
       actorEmail: actor.email,
-      action: 'editorial.member_created',
+      action: MEMBER_CREATED_ACTION,
       resourceType: 'editorial_board_member',
       resourceId: created.id,
       ipAddress: getClientIp(req),
@@ -224,6 +285,7 @@ export class EditorialBoardController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    await this.assertManagesMembers(actor, body.orderedIds);
     await this.prisma.$transaction(
       body.orderedIds.map((id, idx) =>
         this.prisma.editorialBoardMember.update({
@@ -246,12 +308,21 @@ export class EditorialBoardController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateEditorialMemberSchema))
     body: Prisma.EditorialBoardMemberUncheckedUpdateInput,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    await this.assertManagesMembers(actor, [id]);
+    const existing = await this.prisma.editorialBoardMember.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Editorial member not found');
+    if (typeof body.photoFileId === 'string' && body.photoFileId !== existing.photoFileId) {
+      await assertLinkablePublicMedia(this.prisma, body.photoFileId, {
+        journalIds: accessibleJournalIds(actor, JOURNAL_SCOPES.EDITORIAL_BOARD),
+        kind: 'image',
+      });
+    }
     const updated = await this.prisma.editorialBoardMember.update({ where: { id }, data: body });
     await this.audit.log({
       actorId: actor.id,
@@ -269,10 +340,11 @@ export class EditorialBoardController {
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
+    await this.assertManagesMembers(actor, [id]);
     await this.prisma.editorialBoardMember.delete({ where: { id } });
     await this.audit.log({
       actorId: actor.id,
@@ -315,7 +387,7 @@ export class PagesController {
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string) {
+  async getOne(@Param('id', ParseUUIDPipe) id: string) {
     const page = await this.prisma.journalPage.findUnique({ where: { id } });
     if (!page) throw new NotFoundException('Page not found');
     return page;
@@ -344,6 +416,8 @@ export class PagesController {
     const created = await this.prisma.journalPage.create({
       data: {
         ...body,
+        // Without this the page would default to a journal scope with no journal, visible nowhere.
+        scope: 'MAIN_WEBSITE',
         contentHtml: sanitizeCmsHtml(body.contentHtml),
       },
     });
@@ -370,7 +444,7 @@ export class PagesController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updatePageSchema))
     body: Record<string, unknown>,
     @CurrentAdmin() actor: RequestAdminContext,
@@ -410,7 +484,7 @@ export class PagesController {
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
@@ -457,9 +531,10 @@ export class AnnouncementsController {
   }
 
   @Get()
-  async list() {
+  async list(@CurrentAdmin() actor: RequestAdminContext) {
     const base = this.getApiBaseUrl();
     const items = await this.prisma.announcement.findMany({
+      where: journalScopeWhere(actor, JOURNAL_SCOPES.CALLS),
       orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
     });
     return {
@@ -511,7 +586,7 @@ export class AnnouncementsController {
 
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateAnnouncementSchema))
     body: Record<string, unknown>,
     @CurrentAdmin() actor: RequestAdminContext,
@@ -547,7 +622,7 @@ export class AnnouncementsController {
 
   @Delete(':id')
   async remove(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {

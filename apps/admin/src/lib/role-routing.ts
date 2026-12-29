@@ -3,6 +3,9 @@
  * Mirrors backend `getDefaultHomeForRoles()` in apps/api/src/auth/portal.service.ts.
  */
 
+import { getPortalHome, isPathAllowedForPortal, type PortalMode } from './portal-mode';
+import { toSafeInternalPath } from './safe-path';
+
 export function getHomeForRoles(roles: string[]): string {
   if (roles.includes('SUPER_ADMIN')) return '/platform-admin';
   if (roles.includes('CHIEF_EDITOR')) return '/editorial';
@@ -75,34 +78,86 @@ export function getLoginForPath(pathname: string): string {
   return '/login';
 }
 
-/**
- * Prevents cross-role post-login redirects (e.g., an Author trying to land on /platform-admin).
- */
-export function resolveAuthorizedRedirect(roles: string[], requestedPath?: string | null): string {
-  const fallback = getHomeForRoles(roles);
-  if (!requestedPath || !requestedPath.startsWith('/') || requestedPath.startsWith('//')) {
-    return fallback;
-  }
-  const has = (...allowed: string[]) => allowed.some((r) => roles.includes(r));
+const EDITORIAL_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'];
+const STAFF_ROLES = [
+  'SUPER_ADMIN',
+  ...EDITORIAL_ROLES,
+  'PUBLISHER_ADMIN',
+  'JOURNAL_ADMIN',
+  'CONTENT_ADMIN',
+  'CONTENT_EDITOR',
+  'READ_ONLY_AUDITOR',
+];
 
-  if (requestedPath === '/platform-admin' || requestedPath.startsWith('/platform-admin/')) {
-    return has('SUPER_ADMIN') ? requestedPath : fallback;
+interface RouteRule {
+  prefix: string;
+  roles: readonly string[];
+}
+
+/** First match wins, so narrower prefixes come before the sections that contain them. */
+const ROUTE_RULES: readonly RouteRule[] = [
+  { prefix: '/platform-admin', roles: ['SUPER_ADMIN'] },
+  { prefix: '/administrators', roles: ['SUPER_ADMIN'] },
+  { prefix: '/security', roles: ['SUPER_ADMIN'] },
+  { prefix: '/pages', roles: ['SUPER_ADMIN'] },
+  { prefix: '/blogs', roles: ['SUPER_ADMIN'] },
+  { prefix: '/publisher-settings', roles: ['SUPER_ADMIN'] },
+  // Journal administrators follow review links from the volume, issue and article lists.
+  { prefix: '/editorial/reviews', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES, 'PUBLISHER_ADMIN', 'JOURNAL_ADMIN'] },
+  { prefix: '/editorial', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
+  { prefix: '/editor', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
+  { prefix: '/board', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
+  { prefix: '/reviewer', roles: ['REVIEWER'] },
+  { prefix: '/author', roles: ['AUTHOR'] },
+  { prefix: '/manuscripts', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES, 'PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'AUTHOR'] },
+];
+
+const isWithin = (pathname: string, prefix: string): boolean =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+/**
+ * Whether a signed-in user with `roles` may open `pathname`. This only keeps people out of screens that
+ * would fail anyway: the API checks every request itself.
+ */
+export function isPathAllowedForRoles(pathname: string, roles: readonly string[]): boolean {
+  if (isWithin(pathname, '/account')) return true;
+  const allowed = ROUTE_RULES.find((rule) => isWithin(pathname, rule.prefix))?.roles ?? STAFF_ROLES;
+  return allowed.some((role) => roles.includes(role));
+}
+
+/** Follows a requested path after sign-in only when it is internal and open to one of the user's roles. */
+export function resolveAuthorizedRedirect(roles: string[], requestedPath?: string | null): string {
+  const path = toSafeInternalPath(requestedPath);
+  if (!path) return getHomeForRoles(roles);
+  const pathname = path.split(/[?#]/)[0];
+  return isPathAllowedForRoles(pathname, roles) ? path : getHomeForRoles(roles);
+}
+
+/** The start screen for a user inside a portal build: always a screen that portal and the user's roles both allow. */
+export function getHomeForSession(roles: string[], mode: PortalMode): string {
+  const devRole = roles.includes('CHIEF_EDITOR') || roles.includes('SUPER_ADMIN') ? 'CHIEF_EDITOR' : 'EDITORIAL_BOARD';
+  const candidates = [getHomeForRoles(roles), getPortalHome(mode, devRole)];
+  return (
+    candidates.find((path) => isPathAllowedForPortal(path, mode) && isPathAllowedForRoles(path, roles)) ?? '/account'
+  );
+}
+
+export interface SessionGuardInput {
+  pathname: string;
+  tab: string | null;
+  roles: string[];
+  mode: PortalMode;
+  mustChangePassword?: boolean;
+  requireMfaReenroll?: boolean;
+}
+
+/** Where a signed-in user must be sent instead of the current screen, or `null` to stay. */
+export function resolveSessionRedirect(input: SessionGuardInput): string | null {
+  const { pathname, tab, roles, mode } = input;
+  const requiredTab = input.mustChangePassword ? 'password' : input.requireMfaReenroll ? 'mfa' : null;
+  if (requiredTab) {
+    return pathname === '/account' && tab === requiredTab ? null : `/account?tab=${requiredTab}`;
   }
-  if (requestedPath === '/editorial' || requestedPath.startsWith('/editorial/')) {
-    return has('SUPER_ADMIN', 'CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD')
-      ? requestedPath
-      : fallback;
-  }
-  if (requestedPath === '/board' || requestedPath.startsWith('/board/')) {
-    return has('SUPER_ADMIN', 'CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD')
-      ? requestedPath
-      : fallback;
-  }
-  if (requestedPath === '/reviewer' || requestedPath.startsWith('/reviewer/')) {
-    return has('REVIEWER') ? requestedPath : fallback;
-  }
-  if (requestedPath === '/author' || requestedPath.startsWith('/author/')) {
-    return has('AUTHOR') ? requestedPath : fallback;
-  }
-  return requestedPath;
+  if (isPathAllowedForPortal(pathname, mode) && isPathAllowedForRoles(pathname, roles)) return null;
+  return getHomeForSession(roles, mode);
 }

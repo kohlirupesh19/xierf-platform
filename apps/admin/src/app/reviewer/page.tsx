@@ -331,6 +331,8 @@ export default function ReviewerWorkspacePage() {
           {selected.manuscript.latestFileId && (
             <a
               href={`${API_URL}/api/editorial/manuscripts/${selected.manuscript.id}/files/${selected.manuscript.latestFileId}`}
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded border border-navy-900 px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" /> Download Manuscript File

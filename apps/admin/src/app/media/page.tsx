@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Trash2, Upload } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
-import { apiRequest, ApiError, formatBytes, formatDateTime, uploadMediaFile } from '@/lib/api';
+import { useJournal } from '@/components/JournalContext';
+import { apiRequest, ApiError, formatBytes, formatDateTime, isAbortError, uploadMediaFile } from '@/lib/api';
 
 interface MediaItem {
   id: string;
@@ -26,13 +27,23 @@ export default function MediaLibraryPage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MediaItem | null>(null);
 
-  const load = useCallback(async () => {
-    const res = await apiRequest<{ data: MediaItem[] }>('/admin/media');
-    setItems(res.data);
-  }, []);
+  const { selectedJournal, selectedJournalId } = useJournal();
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const qs = selectedJournalId ? `?journalId=${encodeURIComponent(selectedJournalId)}` : '';
+    try {
+      const res = await apiRequest<{ data: MediaItem[] }>(`/admin/media${qs}`, { signal });
+      setItems(res.data);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err.message : 'Files could not be loaded.');
+    }
+  }, [selectedJournalId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -42,8 +53,8 @@ export default function MediaLibraryPage() {
     setError(null);
     setSuccess(null);
     try {
-      await uploadMediaFile(file, { visibility });
-      setSuccess(`Uploaded ${file.name} (${visibility}).`);
+      await uploadMediaFile(file, { visibility, journalId: selectedJournalId });
+      setSuccess(`Uploaded ${file.name} (${visibility})${selectedJournal ? ` to ${selectedJournal.acronym}` : ''}.`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Upload failed');

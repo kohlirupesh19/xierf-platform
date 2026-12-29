@@ -16,6 +16,59 @@ export function timingSafeEqualString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+const EPHEMERAL_DEV_MASTER_KEY = crypto.randomBytes(32).toString('hex');
+
+export type CryptoPurpose = 'totp-aes' | 'otp-hmac' | 'recovery-hmac' | 'preview-hmac';
+
+/**
+ * Resolves the master encryption key and fails closed outside local development/test.
+ */
+export function resolveMasterEncryptionKey(
+  configuredKey: string | undefined,
+  nodeEnv: string | undefined,
+): string {
+  const trimmed = configuredKey?.trim() || '';
+  if (trimmed.length >= 32) {
+    return trimmed;
+  }
+  const env = (nodeEnv || process.env.NODE_ENV || 'development').toLowerCase();
+  if (env !== 'development' && env !== 'test') {
+    throw new Error(
+      `FATAL: ENCRYPTION_KEY (minimum 32 characters) must be configured when NODE_ENV="${env}".`,
+    );
+  }
+  if (env === 'test') {
+    return 'test-only-deterministic-master-key-ijfma-32bytes';
+  }
+  return EPHEMERAL_DEV_MASTER_KEY;
+}
+
+/**
+ * Derives a cryptographically isolated 256-bit subkey per primitive via HKDF-SHA256.
+ */
+export function derivePurposeKey(masterKey: string, purpose: CryptoPurpose): string {
+  const derived = crypto.hkdfSync(
+    'sha256',
+    Buffer.from(masterKey, 'utf8'),
+    Buffer.alloc(0),
+    Buffer.from(`ijfma:${purpose}`, 'utf8'),
+    32,
+  );
+  return Buffer.from(derived).toString('hex');
+}
+
+export function isSafeInternalPath(raw: string | null | undefined): boolean {
+  return (
+    typeof raw === 'string' &&
+    raw.length > 0 &&
+    raw.length <= 300 &&
+    raw.startsWith('/') &&
+    !raw.startsWith('//') &&
+    !raw.startsWith('/\\') &&
+    !/[\r\n\x00-\x1f]/.test(raw)
+  );
+}
+
 function deriveKey(secret: string): Buffer {
   return crypto.createHash('sha256').update(secret).digest();
 }
@@ -29,19 +82,33 @@ export function encryptSecret(plaintext: string, keyMaterial: string): string {
   return `${iv.toString('base64url')}.${authTag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-export function decryptSecret(payload: string, keyMaterial: string): string {
+export function decryptSecret(
+  payload: string,
+  keyMaterial: string,
+  fallbackLegacyKeyMaterial?: string,
+): string {
   const [ivB64, tagB64, dataB64] = payload.split('.');
   if (!ivB64 || !tagB64 || !dataB64) {
     throw new Error('Malformed encrypted secret');
   }
-  const key = deriveKey(keyMaterial);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(dataB64, 'base64url')),
-    decipher.final(),
-  ]);
-  return decrypted.toString('utf8');
+  const tryDecrypt = (secretKey: string): string => {
+    const key = deriveKey(secretKey);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64url')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  };
+  try {
+    return tryDecrypt(keyMaterial);
+  } catch (err) {
+    if (fallbackLegacyKeyMaterial && fallbackLegacyKeyMaterial !== keyMaterial) {
+      return tryDecrypt(fallbackLegacyKeyMaterial);
+    }
+    throw err;
+  }
 }
 
 // RFC 4648 Base32 encode/decode for TOTP secrets (RFC 6238)

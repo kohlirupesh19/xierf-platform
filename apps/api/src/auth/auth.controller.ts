@@ -39,7 +39,8 @@ const totpCodeSchema = z.object({
 });
 
 const currentPasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
+  currentPassword: z.string().max(128).optional(),
+  totpCode: z.string().trim().regex(/^\d{6}$/).optional(),
 });
 
 const switchMethodSchema = z.object({
@@ -149,7 +150,12 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.authService.requestSuperAdminOtp(body.email, this.meta(req));
+    const existingRaw = req.cookies?.[CHALLENGE_COOKIE_NAME];
+    const result = await this.authService.requestSuperAdminOtp(
+      body.email,
+      this.meta(req),
+      typeof existingRaw === 'string' ? existingRaw : undefined,
+    );
     if (result.challengeToken) {
       const cfg = this.authService.getCookieConfig();
       res.cookie(
@@ -304,6 +310,8 @@ export class AuthController {
         email: admin.email,
         username: admin.username,
         fullName: admin.fullName,
+        authenticationPolicy: admin.authenticationPolicy,
+        isProtectedAccount: admin.isProtectedAccount,
         isActive: admin.isActive,
         emailVerified: admin.emailVerified,
         accountStatus: admin.accountStatus,
@@ -315,6 +323,9 @@ export class AuthController {
         roles: admin.roles,
         permissions: admin.permissions,
         assignedJournalIds: admin.assignedJournalIds ?? [],
+        journalRoles: admin.journalRoles ?? {},
+        taskScopes: admin.taskScopes ?? {},
+        sessionIdleMinutes: admin.sessionIdleMinutes,
         lastLoginAt: admin.lastLoginAt,
       },
       csrfToken: admin.csrfToken,
@@ -397,6 +408,7 @@ export class AuthController {
     return this.authService.resetPassword(body.token, body.email, body.newPassword, this.meta(req));
   }
 
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('password/change')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(changePasswordSchema))
@@ -408,6 +420,7 @@ export class AuthController {
     return this.authService.changePassword(admin, body.currentPassword, body.newPassword, this.meta(req));
   }
 
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(changePasswordSchema))
@@ -426,16 +439,19 @@ export class AuthController {
     return this.authService.getMfaStatus(admin);
   }
 
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('mfa/enroll')
   mfaEnroll(@CurrentAdmin() admin: RequestAdminContext) {
     return this.authService.setupTotp(admin);
   }
 
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('totp/setup')
   setupTotp(@CurrentAdmin() admin: RequestAdminContext) {
     return this.authService.setupTotp(admin);
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('mfa/confirm')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(totpCodeSchema))
@@ -447,6 +463,7 @@ export class AuthController {
     return this.authService.enableTotp(admin, body.code, this.meta(req));
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('totp/enable')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(totpCodeSchema))
@@ -458,26 +475,28 @@ export class AuthController {
     return this.authService.enableTotp(admin, body.code, this.meta(req));
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('mfa/disable')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(mfaDisableSchema))
   mfaDisable(
     @CurrentAdmin() admin: RequestAdminContext,
-    @Body() body: { currentPassword: string },
+    @Body() body: { currentPassword?: string; totpCode?: string },
     @Req() req: Request,
   ) {
-    return this.authService.disableTotp(admin, body.currentPassword, this.meta(req));
+    return this.authService.disableTotp(admin, body.currentPassword, this.meta(req), body.totpCode);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('totp/disable')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(mfaDisableSchema))
   disableTotp(
     @CurrentAdmin() admin: RequestAdminContext,
-    @Body() body: { currentPassword: string },
+    @Body() body: { currentPassword?: string; totpCode?: string },
     @Req() req: Request,
   ) {
-    return this.authService.disableTotp(admin, body.currentPassword, this.meta(req));
+    return this.authService.disableTotp(admin, body.currentPassword, this.meta(req), body.totpCode);
   }
 
   @Post('mfa/preferred')
@@ -527,14 +546,20 @@ export class AuthController {
     return this.authService.getMyDevices(admin);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('security/recovery-codes/regenerate')
   @HttpCode(HttpStatus.OK)
   @UsePipes(new ZodValidationPipe(currentPasswordSchema))
   regenerateRecoveryCodes(
     @CurrentAdmin() admin: RequestAdminContext,
-    @Body() body: { currentPassword: string },
+    @Body() body: { currentPassword?: string; totpCode?: string },
     @Req() req: Request,
   ) {
-    return this.authService.regenerateRecoveryCodes(admin, body.currentPassword, this.meta(req));
+    return this.authService.regenerateRecoveryCodes(
+      admin,
+      body.currentPassword,
+      this.meta(req),
+      body.totpCode,
+    );
   }
 }

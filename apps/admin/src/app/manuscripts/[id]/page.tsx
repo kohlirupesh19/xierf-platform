@@ -2,8 +2,12 @@
 
 import { use, useCallback, useEffect, useState } from 'react';
 import { MANUSCRIPT_STATUS_LABELS, type ManuscriptStatus } from '@ijfma/shared-types';
+import { Download } from 'lucide-react';
+import { useAuth } from '@/components/AuthContext';
 import { DashboardShell } from '@/components/DashboardShell';
-import { apiRequest, ApiError, formatDateOnly, formatDateTime } from '@/lib/api';
+import { ManuscriptPdfField, type UploadedManuscript } from '@/components/ManuscriptPdfField';
+import { API_URL, apiRequest, ApiError, formatDateOnly, formatDateTime } from '@/lib/api';
+import { isOwnManuscript } from '@/lib/conflict-of-interest';
 
 interface ReviewerPoolItem {
   id: string;
@@ -36,6 +40,8 @@ interface ManuscriptDetail {
   status: ManuscriptStatus;
   currentVersion: number;
   author: { fullName: string; email: string; institution: string | null } | null;
+  coAuthors: Array<{ fullName: string; email?: string | null }> | null;
+  versions: Array<{ id: string; versionNumber: number; mediaFileId: string | null; createdAt: string }>;
   assignedEditor: { fullName: string; email: string } | null;
   assignments: Array<{
     id: string;
@@ -57,6 +63,7 @@ interface ManuscriptDetail {
 
 export default function ManuscriptDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const { user } = useAuth();
   const [ms, setMs] = useState<ManuscriptDetail | null>(null);
   const [pool, setPool] = useState<ReviewerPoolItem[]>([]);
   const [reviewerId, setReviewerId] = useState('');
@@ -69,6 +76,7 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
   const [decisionLetter, setDecisionLetter] = useState('');
   const [releaseReviews, setReleaseReviews] = useState(true);
   const [authorResponse, setAuthorResponse] = useState('');
+  const [revisionPdf, setRevisionPdf] = useState<UploadedManuscript | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -76,17 +84,17 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
     try {
       const data = await apiRequest<ManuscriptDetail>(`/editorial/manuscripts/${id}`);
       setMs(data);
-      if (['GLOBAL', 'CHIEF', 'EDITOR'].includes(data.accessLevel) || data.capabilities?.canInviteReviewers) {
+      if (data.capabilities?.canInviteReviewers && !isOwnManuscript(user?.email, data)) {
         const p = await apiRequest<{ data: ReviewerPoolItem[] }>(
           `/editorial/reviewers/pool?journalId=${encodeURIComponent(data.journal.id)}`,
         );
         setPool(p.data);
-        if (!reviewerId && p.data[0]) setReviewerId(p.data[0].id);
+        setReviewerId((current) => current || (p.data[0]?.id ?? ''));
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load manuscript.');
     }
-  }, [id, reviewerId]);
+  }, [id, user?.email]);
 
   useEffect(() => {
     void load();
@@ -148,12 +156,17 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
   async function submitRevision() {
     setError(null);
     setNotice(null);
+    if (!revisionPdf) {
+      setError('Please add the revised manuscript PDF first.');
+      return;
+    }
     try {
       await apiRequest(`/editorial/manuscripts/${id}/revise`, {
         method: 'POST',
-        body: JSON.stringify({ authorResponse }),
+        body: JSON.stringify({ authorResponse, mediaFileId: revisionPdf.id }),
       });
       setAuthorResponse('');
+      setRevisionPdf(null);
       setNotice('Revised manuscript response submitted.');
       await load();
     } catch (err) {
@@ -205,10 +218,16 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
     }
   }
 
-  const isStaff = ms && ms.accessLevel !== 'AUTHOR';
-  const canDecide = Boolean(ms && (['GLOBAL', 'CHIEF'].includes(ms.accessLevel) || ms.capabilities?.canIssueFinalDecisions));
-  const canInviteReviewers = Boolean(ms && (['GLOBAL', 'CHIEF', 'EDITOR'].includes(ms.accessLevel) || ms.capabilities?.canInviteReviewers));
-  const canScreen = Boolean(ms && (['GLOBAL', 'CHIEF', 'EDITOR'].includes(ms.accessLevel) || ms.capabilities?.canScreenManuscripts));
+  const isOwnPaper = Boolean(ms && isOwnManuscript(user?.email, ms));
+  // The API resolves delegations for every editorial viewer and sends none to authors.
+  const capabilities = isOwnPaper ? null : ms?.capabilities ?? null;
+  const isStaff = Boolean(ms && !isOwnPaper);
+  const canDecide = Boolean(capabilities?.canIssueFinalDecisions);
+  const canInviteReviewers = Boolean(capabilities?.canInviteReviewers);
+  const canScreen = Boolean(capabilities?.canScreenManuscripts);
+  const canRecommend = Boolean(capabilities?.canSubmitRecommendations);
+
+  const manuscriptFiles = ms?.versions.filter((version) => version.mediaFileId) ?? [];
 
   return (
     <DashboardShell
@@ -234,12 +253,43 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
                 <strong>Author:</strong> {ms.author.fullName} ({ms.author.email}) {ms.author.institution ? `· ${ms.author.institution}` : ''}
               </p>
             )}
+            {manuscriptFiles.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {manuscriptFiles.map((version) => (
+                  <a
+                    key={version.id}
+                    href={`${API_URL}/api/editorial/manuscripts/${ms.id}/files/${version.mediaFileId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded border border-navy-900 px-3 py-1.5 text-xs font-semibold text-navy-900 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" /> Download v{version.versionNumber} PDF
+                  </a>
+                ))}
+              </div>
+            )}
           </section>
 
-          {ms.accessLevel === 'AUTHOR' && ms.status === 'REVISION_REQUESTED' && (
+          {isOwnPaper && (
+            <p className="rounded border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
+              You are an author of this paper, so you see the author view. Editorial actions are handled by other editors.
+            </p>
+          )}
+
+          {isOwnPaper && ms.status === 'DRAFT' && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-300 bg-amber-50 p-5">
+              <p className="text-sm text-amber-950">This paper is a draft. The journal cannot see it until you submit it.</p>
+              <button type="button" onClick={() => void transitionStatus('SUBMITTED')} className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white">
+                Submit to journal
+              </button>
+            </section>
+          )}
+
+          {isOwnPaper && ms.status === 'REVISION_REQUESTED' && (
             <section className="rounded border border-amber-300 bg-amber-50 p-5 space-y-3">
               <h3 className="text-sm font-bold text-amber-950">Submit Revision Response</h3>
               <textarea rows={4} value={authorResponse} onChange={(e) => setAuthorResponse(e.target.value)} placeholder="Summarize your revisions and point-by-point response to reviewers..." className="w-full rounded border border-amber-300 bg-white p-2.5 text-sm" />
+              <ManuscriptPdfField label="Revised manuscript PDF *" value={revisionPdf} onChange={setRevisionPdf} />
               <button type="button" onClick={() => void submitRevision()} className="rounded bg-navy-900 px-4 py-2 text-xs font-semibold text-white">Submit Revised Version</button>
             </section>
           )}
@@ -321,7 +371,7 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
                   <p className="mt-1 text-slate-700">{r.notes}</p>
                 </div>
               ))}
-              <div className="grid grid-cols-1 gap-3 pt-2">
+              {canRecommend && <div className="grid grid-cols-1 gap-3 pt-2">
                 <select value={recValue} onChange={(e) => setRecValue(e.target.value)} className="w-56 rounded border border-slate-300 px-3 py-2 text-xs">
                   <option value="ACCEPT">Accept</option>
                   <option value="MINOR_REVISION">Minor Revision</option>
@@ -332,7 +382,7 @@ export default function ManuscriptDetailPage({ params }: { params: Promise<{ id:
                 <button type="button" onClick={() => void addRecommendation()} className="w-fit rounded border border-navy-900 px-4 py-1.5 text-xs font-semibold text-navy-900">
                   Submit Recommendation
                 </button>
-              </div>
+              </div>}
             </section>
           )}
 
