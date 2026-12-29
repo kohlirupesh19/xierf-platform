@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { ArrowLeft, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
+import { ACCOUNT_NOT_LOADED_MESSAGE } from '@/lib/post-login';
 import { useAuth } from '@/components/AuthContext';
 import { SessionEndedNotice } from '@/components/SessionEndedNotice';
 import { OtpInput } from '@/components/OtpInput';
@@ -14,7 +14,6 @@ function formatTimer(seconds: number): string {
 }
 
 export default function PlatformAdminPasswordlessLoginPage() {
-  const router = useRouter();
   const { refresh } = useAuth();
 
   const [step, setStep] = useState<'email' | 'otp'>('email');
@@ -93,8 +92,8 @@ export default function PlatformAdminPasswordlessLoginPage() {
         },
       );
       if (res.csrfToken) setCsrfToken(res.csrfToken);
-      await refresh();
-      router.replace('/platform-admin');
+      // AuthProvider opens the console once the account is loaded.
+      if (!(await refresh())) setError(ACCOUNT_NOT_LOADED_MESSAGE);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Verification failed.');
       setCode('');

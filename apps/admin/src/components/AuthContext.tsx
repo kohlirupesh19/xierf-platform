@@ -11,10 +11,13 @@ import {
 import { usePathname, useRouter } from 'next/navigation';
 import type { AuthenticatedAdmin, PermissionCode } from '@ijfma/shared-types';
 import { apiRequest, ApiError, onUnauthorized, setCsrfToken } from '@/lib/api';
+import { readRequestedPath, rememberRequestedPath } from '@/lib/post-login';
 import {
-  getHomeForSession,
   getLoginForPath,
   getLoginForRoles,
+  isLoginEntryRoute,
+  isPublicAuthRoute,
+  resolveAuthorizedRedirect,
   resolveSessionRedirect,
 } from '@/lib/role-routing';
 import { getSessionEndPath, type SessionEndReason } from '@/lib/session-end';
@@ -40,41 +43,12 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const PUBLIC_AUTH_ROUTES = new Set([
-  '/login',
-  '/verify-otp',
-  '/verify-email',
-  '/forgot-password',
-  '/reset-password',
-  '/recover-username',
-  '/invitations/accept',
-  '/platform-admin/login',
-  '/editorial/login',
-  '/editor/login',
-  '/board/login',
-  '/reviewer/login',
-  '/reviewer/register',
-  '/author/login',
-  '/author/register',
-]);
-
-const LOGIN_ENTRY_ROUTES = new Set([
-  '/login',
-  '/verify-otp',
-  '/platform-admin/login',
-  '/editorial/login',
-  '/board/login',
-  '/reviewer/login',
-  '/author/login',
-]);
-
 /** Used only if the API does not say; the server enforces its own limit either way. */
 const FALLBACK_IDLE_MINUTES = 15;
 
 /** The next person on a shared computer must not inherit this user's journal or return address. */
 function clearStoredSession(): void {
-  sessionStorage.removeItem('xierf_post_login_redirect');
-  sessionStorage.removeItem('xierf_login_origin');
+  rememberRequestedPath(null);
   localStorage.removeItem(SELECTED_JOURNAL_STORAGE_KEY);
 }
 
@@ -139,7 +113,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (devBypass) {
       const home = getPortalHome(portalMode, getActiveDevRole());
-      if (LOGIN_ENTRY_ROUTES.has(pathname)) {
+      if (isLoginEntryRoute(pathname)) {
         router.replace(home);
         return;
       }
@@ -160,14 +134,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const isAuthRoute = PUBLIC_AUTH_ROUTES.has(pathname);
+    const isAuthRoute = isPublicAuthRoute(pathname);
     if (!user && !isAuthRoute) {
-      const target = logoutTargetRef.current || getLoginForPath(pathname);
+      const target = logoutTargetRef.current || getLoginForPath(`${pathname}${window.location.search}`);
       logoutTargetRef.current = null;
       router.replace(target);
-    } else if (user && LOGIN_ENTRY_ROUTES.has(pathname)) {
-      router.replace(getHomeForSession(user.roles, portalMode));
+    } else if (user && isLoginEntryRoute(pathname)) {
+      // The only place that leaves the sign-in screens, so the forms cannot race it to another page.
+      router.replace(resolveAuthorizedRedirect(user.roles, readRequestedPath(pathname), portalMode));
     } else if (user && !isAuthRoute) {
+      rememberRequestedPath(null);
       const target = resolveSessionRedirect({
         pathname,
         tab: new URLSearchParams(window.location.search).get('tab'),

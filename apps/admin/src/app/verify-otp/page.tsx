@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, KeyRound, Mail, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
-import { resolveAuthorizedRedirect } from '@/lib/role-routing';
-import { toSafeInternalPath } from '@/lib/safe-path';
+import { ACCOUNT_NOT_LOADED_MESSAGE, readRequestedPath } from '@/lib/post-login';
+import { getLoginForPath } from '@/lib/role-routing';
 import { OtpInput } from '@/components/OtpInput';
 
 interface ChallengeState {
@@ -103,14 +103,8 @@ export default function VerifyOtpPage() {
           },
         );
         if (res.csrfToken) setCsrfToken(res.csrfToken);
-        const me = await refresh();
-        let saved: string | null = null;
-        if (typeof window !== 'undefined') {
-          saved = sessionStorage.getItem('xierf_post_login_redirect');
-          sessionStorage.removeItem('xierf_post_login_redirect');
-          sessionStorage.removeItem('xierf_login_origin');
-        }
-        router.replace(me ? resolveAuthorizedRedirect(me.roles, saved) : toSafeInternalPath(saved) ?? '/');
+        // AuthProvider opens the requested page once the account is loaded.
+        if (!(await refresh())) setError(ACCOUNT_NOT_LOADED_MESSAGE);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Verification failed.');
         setCode('');
@@ -187,13 +181,7 @@ export default function VerifyOtpPage() {
 
   async function handleChangeAccount() {
     await apiRequest('/auth/challenge/cancel', { method: 'POST' }).catch(() => undefined);
-    let origin = '/login';
-    if (typeof window !== 'undefined') {
-      origin = toSafeInternalPath(sessionStorage.getItem('xierf_login_origin')) ?? origin;
-      sessionStorage.removeItem('xierf_login_origin');
-      sessionStorage.removeItem('xierf_post_login_redirect');
-    }
-    router.replace(origin);
+    router.replace(getLoginForPath(readRequestedPath('/verify-otp') ?? '/'));
   }
 
   if (loading) {

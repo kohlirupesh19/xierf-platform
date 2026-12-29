@@ -1,6 +1,7 @@
 const { PHASE_PRODUCTION_BUILD } = require('next/constants');
 const { buildSecurityHeaders } = require('@ijfma/shared-config');
 const { resolveApiOrigin } = require('./build-env');
+const { legacyRedirects } = require('./legacy-redirects');
 
 /**
  * @param {string} phase
@@ -15,6 +16,9 @@ module.exports = (phase) => {
     poweredByHeader: false,
     images: {
       unoptimized: true,
+    },
+    async redirects() {
+      return legacyRedirects;
     },
     async headers() {
       return [
