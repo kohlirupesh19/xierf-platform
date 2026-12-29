@@ -38,6 +38,7 @@ import { SuperAdminGuard } from '../auth/guards';
 import { JOURNAL_SCOPES, accessibleJournalIds, assertJournalScope } from '../common/journal-scope';
 import { safeHttpUrlSchema, safeInternalPathSchema } from '@ijfma/validation';
 import { SupervisoryService } from './supervisory.service';
+import { VolumeBundleService } from './volume-bundle.service';
 
 const NON_PUBLICATION_FILTER = { notIn: ['VOLUME', 'ISSUE', 'ARTICLE'] as ReviewResourceType[] };
 
@@ -173,6 +174,7 @@ export class SupervisoryController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly supervisory: SupervisoryService,
+    private readonly volumeBundles: VolumeBundleService,
     private readonly audit: AuditService,
   ) {}
 
@@ -1525,66 +1527,7 @@ export class SupervisoryController {
     @Body(new ZodValidationPipe(volumeBundleSchema)) body: z.infer<typeof volumeBundleSchema>,
     @CurrentAdmin() actor: RequestAdminContext,
   ) {
-
-    const vol = await this.prisma.volume.findUnique({
-      where: { id: body.volumeId },
-      include: {
-        issues: {
-          include: {
-            issueArticles: { select: { articleId: true } },
-          },
-        },
-        articles: { where: { deletedAt: null }, select: { id: true } },
-      },
-    });
-    if (!vol || !vol.journalId) throw new NotFoundException('Volume not found.');
-    assertJournalScope(actor, vol.journalId, JOURNAL_SCOPES.SUPERVISORY_SUBMIT);
-
-    const summary = body.changeSummary?.trim() || `Volume ${vol.volumeNumber} (${vol.publicationYear}) submitted with issues and articles for approval.`;
-    const volRes = await this.supervisory.submitForReview({
-      actor,
-      resourceType: 'VOLUME',
-      resourceId: vol.id,
-      changeSummary: summary,
-      forceOpenReview: true,
-      notifyByEmail: true,
-    });
-
-    const articleIds = new Set<string>();
-    for (const a of vol.articles) articleIds.add(a.id);
-
-    let submittedIssues = 0;
-    for (const iss of vol.issues) {
-      await this.supervisory.submitForReview({
-        actor,
-        resourceType: 'ISSUE',
-        resourceId: iss.id,
-        changeSummary: `Submitted as part of Volume ${vol.volumeNumber}.`,
-        forceOpenReview: true,
-        notifyByEmail: false,
-      });
-      submittedIssues += 1;
-      for (const ia of iss.issueArticles) articleIds.add(ia.articleId);
-    }
-
-    let submittedArticles = 0;
-    for (const aId of articleIds) {
-      await this.supervisory.submitForReview({
-        actor,
-        resourceType: 'ARTICLE',
-        resourceId: aId,
-        changeSummary: `Submitted as part of Volume ${vol.volumeNumber}.`,
-        forceOpenReview: true,
-        notifyByEmail: false,
-      });
-      submittedArticles += 1;
-    }
-
-    return {
-      volumeReviewId: volRes.reviewRequest?.id ?? null,
-      submittedIssues,
-      submittedArticles,
-    };
+    return this.volumeBundles.submit(actor, body.volumeId, body.changeSummary);
   }
 
   /**
@@ -1601,7 +1544,12 @@ export class SupervisoryController {
       throw new BadRequestException('Please tell the Chief Editor what needs to be changed.');
     }
 
-    const reviewId = await this.supervisory.preparePublicationReview(actor, body.resourceType, body.resourceId);
+    const reviewId = await this.supervisory.preparePublicationReview(
+      actor,
+      body.resourceType,
+      body.resourceId,
+      body.decision,
+    );
     const updated = await this.supervisory.applyDecision(
       reviewId,
       actor,
@@ -1625,47 +1573,7 @@ export class SupervisoryController {
     @CurrentAdmin() actor: RequestAdminContext,
     @Req() req: Request,
   ) {
-    const vol = await this.prisma.volume.findUnique({
-      where: { id: body.volumeId },
-      include: {
-        issues: {
-          include: { issueArticles: { select: { articleId: true } } },
-        },
-        articles: { where: { deletedAt: null }, select: { id: true } },
-      },
-    });
-    if (!vol || !vol.journalId) throw new NotFoundException('Volume not found.');
-
-    const note = body.note?.trim() || `Approved Volume ${vol.volumeNumber} with all issues & articles for publishing.`;
-    await this.decidePublicationItem(
-      { resourceType: 'VOLUME', resourceId: vol.id, decision: 'APPROVE', reason: note },
-      actor,
-      req,
-    );
-
-    const articleIds = new Set<string>(vol.articles.map((a) => a.id));
-    let approvedIssues = 0;
-    for (const iss of vol.issues) {
-      await this.decidePublicationItem(
-        { resourceType: 'ISSUE', resourceId: iss.id, decision: 'APPROVE', reason: note },
-        actor,
-        req,
-      );
-      approvedIssues += 1;
-      for (const ia of iss.issueArticles) articleIds.add(ia.articleId);
-    }
-
-    let approvedArticles = 0;
-    for (const aId of articleIds) {
-      await this.decidePublicationItem(
-        { resourceType: 'ARTICLE', resourceId: aId, decision: 'APPROVE', reason: note },
-        actor,
-        req,
-      );
-      approvedArticles += 1;
-    }
-
-    return { approved: true, approvedIssues, approvedArticles };
+    return this.volumeBundles.approve(actor, body.volumeId, body.note, getClientIp(req));
   }
 
   @Get('manuscripts')

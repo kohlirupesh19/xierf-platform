@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import type { ReviewResourceType } from '@prisma/client';
+import type { Snapshot } from './resource-snapshots';
 
-type Snapshot = Record<string, unknown>;
 
 /** Fields the publishing workflow itself changes, so a difference is not an editorial edit. */
 const WORKFLOW_FIELDS = new Set(['status', 'editorialStatus', 'issueCount']);
@@ -11,6 +11,12 @@ const PLACEMENT_FIELDS: Partial<Record<ReviewResourceType, Set<string>>> = {
   // Issues and articles in a volume each need their own approval.
   VOLUME: new Set(['articleCount']),
 };
+
+const STATUS_FIELDS = new Set(['status', 'editorialStatus']);
+
+function differs(before: Snapshot, after: Snapshot, field: string): boolean {
+  return JSON.stringify(before[field] ?? null) !== JSON.stringify(after[field] ?? null);
+}
 
 /**
  * Lists substantive fields that differ between the approved snapshot and the live record.
@@ -27,8 +33,18 @@ export function substantiveChanges(
     if (!(field in approved) || WORKFLOW_FIELDS.has(field) || placement?.has(field)) return false;
     // Publishing fills in a missing date; that is not an edit.
     if (field === 'publicationDate' && approved[field] == null) return false;
-    return JSON.stringify(approved[field] ?? null) !== JSON.stringify(live[field] ?? null);
+    return differs(approved, live, field);
   });
+}
+
+/**
+ * True when a sent-back record was edited since the version the publisher looked at. Unlike an approval, any
+ * edit counts here, such as filling in a missing date or adding an article, because it may be the correction.
+ */
+export function wasEditedSince(sentBack: Snapshot, live: Snapshot): boolean {
+  return Object.keys(live).some(
+    (field) => field in sentBack && !STATUS_FIELDS.has(field) && differs(sentBack, live, field),
+  );
 }
 
 function comparable(value: unknown): string {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Archive, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
@@ -8,7 +8,9 @@ import { useAuth } from '@/components/AuthContext';
 import { useJournal } from '@/components/JournalContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { StatusBadge } from '@/components/StatusBadge';
+import { VolumeRefusal } from '@/components/VolumeRefusal';
 import { apiRequest, ApiError, isAbortError } from '@/lib/api';
+import { describeSubmission, type VolumeSubmission } from '@/lib/volume-bundle';
 
 interface JournalOption {
   id: string;
@@ -43,7 +45,7 @@ export default function VolumesPage() {
   const [filterJournalId, setFilterJournalId] = useState('');
   const [volumes, setVolumes] = useState<VolumeItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -181,19 +183,15 @@ export default function VolumesPage() {
     setError(null);
     setSuccess(null);
     try {
-      const res = await apiRequest<{ submittedIssues: number; submittedArticles: number }>(
-        '/supervisory/publications/submit-volume',
-        {
-          method: 'POST',
-          body: JSON.stringify({ volumeId: v.id }),
-        },
-      );
-      setSuccess(
-        `Volume ${v.volumeNumber} sent for Super Admin approval together with ${res.submittedIssues} issue(s) and ${res.submittedArticles} article(s).`,
-      );
+      const res = await apiRequest<VolumeSubmission>('/supervisory/publications/submit-volume', {
+        method: 'POST',
+        body: JSON.stringify({ volumeId: v.id }),
+      });
+      setSuccess(describeSubmission(`Volume ${v.volumeNumber}`, res));
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to submit volume for approval.');
+      setError(<VolumeRefusal error={err} fallback="Unable to submit volume for approval." />);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
 

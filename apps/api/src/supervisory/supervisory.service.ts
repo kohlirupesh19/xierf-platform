@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -23,6 +22,24 @@ import type { RequestAdminContext } from '../common/decorators';
 import { JOURNAL_SCOPES, assertJournalScope } from '../common/journal-scope';
 import { sha256Hex } from '../common/security';
 import { substantiveChanges } from './approval-snapshot';
+import {
+  ARTICLE_SNAPSHOT_INCLUDE,
+  ISSUE_SNAPSHOT_INCLUDE,
+  VOLUME_SNAPSHOT_INCLUDE,
+  describeArticle,
+  describeIssue,
+  describeVolume,
+} from './resource-snapshots';
+import {
+  CONCURRENT_UPDATE_MESSAGE,
+  DAY_MS,
+  INACTIVE_REVIEW_STATUSES,
+  LIVE_REVIEW_SUMMARY,
+  computeChangedFields,
+  makeReferenceCode,
+  toActivityRow,
+  type ActivityInput,
+} from './review-rules';
 
 const MIN_EMERGENCY_REASON_LENGTH = 10;
 const OPEN_REVIEW_STATUSES: ReviewRequestStatus[] = [
@@ -34,7 +51,6 @@ const OPEN_REVIEW_STATUSES: ReviewRequestStatus[] = [
   'RESUBMITTED',
 ];
 const AWAITING_DECISION: ReviewRequestStatus[] = ['SUBMITTED', 'PENDING_REVIEW', 'UNDER_REVIEW', 'RESUBMITTED'];
-const INACTIVE_REVIEW_STATUSES: ReviewRequestStatus[] = ['DRAFT', 'WITHDRAWN', 'SUPERSEDED'];
 
 type EffectiveDecision = 'APPROVE' | 'REQUEST_CHANGES' | 'UNDER_REVIEW' | 'ESCALATE';
 
@@ -46,9 +62,6 @@ export const DECISION_PRECONDITIONS: Record<EffectiveDecision, ReviewRequestStat
   UNDER_REVIEW: ['SUBMITTED', 'PENDING_REVIEW', 'RESUBMITTED', 'UNDER_REVIEW'],
   ESCALATE: [...AWAITING_DECISION, 'CHANGES_REQUESTED'],
 };
-
-const CONCURRENT_UPDATE_MESSAGE =
-  'This review was updated by someone else. Reload it and check the latest version before continuing.';
 
 const DEFAULT_DEADLINE_DAYS: Record<ReviewResourceType, number> = {
   VOLUME: 5,
@@ -63,30 +76,6 @@ const DEFAULT_DEADLINE_DAYS: Record<ReviewResourceType, number> = {
   JOURNAL_PROFILE: 5,
   EDITORIAL_BOARD: 5,
 };
-
-function computeChangedFields(
-  prev: Record<string, unknown> | null,
-  next: Record<string, unknown>,
-): string[] {
-  if (!prev) return Object.keys(next);
-  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
-  const changed: string[] = [];
-  for (const k of keys) {
-    if (['updatedAt', 'createdAt', 'archivedAt'].includes(k)) continue;
-    if (JSON.stringify(prev[k] ?? null) !== JSON.stringify(next[k] ?? null)) {
-      changed.push(k);
-    }
-  }
-  return changed;
-}
-
-function makeReferenceCode(resourceType: ReviewResourceType): string {
-  const year = new Date().getUTCFullYear();
-  const short = resourceType.slice(0, 3).toUpperCase();
-  const rand = randomBytes(4).toString('hex').toUpperCase();
-  const ts = String(Date.now()).slice(-4);
-  return `REV-${year}-${short}-${ts}${rand}`;
-}
 
 @Injectable()
 export class SupervisoryService {
@@ -182,34 +171,8 @@ export class SupervisoryService {
     });
   }
 
-  async logActivity(params: {
-    journalId?: string | null;
-    actor?: RequestAdminContext | null;
-    resourceType: ReviewResourceType;
-    resourceId?: string | null;
-    resourceTitle?: string | null;
-    reviewRequestId?: string | null;
-    action: string;
-    summary: string;
-    metadata?: Record<string, unknown>;
-  }) {
-    await this.prisma.resourceActivityEvent
-      .create({
-        data: {
-          journalId: params.journalId ?? null,
-          actorId: params.actor?.id ?? null,
-          actorEmail: params.actor?.email ?? null,
-          actorRole: params.actor?.roles?.[0] ?? null,
-          resourceType: params.resourceType,
-          resourceId: params.resourceId ?? null,
-          resourceTitle: params.resourceTitle ?? null,
-          reviewRequestId: params.reviewRequestId ?? null,
-          action: params.action,
-          summary: params.summary,
-          metadata: (params.metadata ?? {}) as Prisma.InputJsonValue,
-        },
-      })
-      .catch(() => undefined);
+  async logActivity(params: ActivityInput) {
+    await this.prisma.resourceActivityEvent.create({ data: toActivityRow(params) }).catch(() => undefined);
   }
 
   async fetchResourceSnapshot(
@@ -221,136 +184,26 @@ export class SupervisoryService {
       case 'VOLUME': {
         const v = await this.prisma.volume.findUnique({
           where: { id: resourceId },
-          include: { _count: { select: { issues: true, articles: true } } },
+          include: VOLUME_SNAPSHOT_INCLUDE,
         });
         if (!v || !v.journalId) throw new NotFoundException('Volume not found or not linked to a journal.');
-        return {
-          journalId: v.journalId,
-          title: v.title ? `Volume ${v.volumeNumber}: ${v.title}` : `Volume ${v.volumeNumber} (${v.publicationYear})`,
-          snapshot: {
-            volumeNumber: v.volumeNumber,
-            publicationYear: v.publicationYear,
-            title: v.title,
-            description: v.description,
-            status: v.status,
-            startDate: v.startDate?.toISOString() ?? null,
-            endDate: v.endDate?.toISOString() ?? null,
-            coverImageId: v.coverImageId,
-            issueCount: v._count.issues,
-            articleCount: v._count.articles,
-          },
-        };
+        return { journalId: v.journalId, ...describeVolume(v) };
       }
       case 'ISSUE': {
         const i = await this.prisma.issue.findUnique({
           where: { id: resourceId },
-          include: {
-            volume: { select: { volumeNumber: true, publicationYear: true } },
-            _count: { select: { issueArticles: true } },
-            issueArticles: {
-              orderBy: { displayOrder: 'asc' },
-              select: {
-                article: {
-                  select: {
-                    id: true,
-                    title: true,
-                    abstract: true,
-                    keywords: true,
-                    doi: true,
-                    articleAuthors: {
-                      orderBy: { authorOrder: 'asc' },
-                      select: { author: { select: { fullName: true } } },
-                    },
-                    articleFiles: {
-                      where: { isCurrent: true },
-                      orderBy: [{ role: 'asc' }, { version: 'asc' }],
-                      select: { mediaFileId: true },
-                    },
-                  },
-                },
-              },
-            },
-          },
+          include: ISSUE_SNAPSHOT_INCLUDE,
         });
         if (!i || !i.journalId) throw new NotFoundException('Issue not found or not linked to a journal.');
-        return {
-          journalId: i.journalId,
-          title: `Vol. ${i.volume.volumeNumber}, No. ${i.issueNumber}: ${i.title}`,
-          snapshot: {
-            issueNumber: i.issueNumber,
-            volumeNumber: i.volume.volumeNumber,
-            title: i.title,
-            slug: i.slug,
-            publicationYear: i.publicationYear,
-            publicationDate: i.publicationDate?.toISOString() ?? null,
-            description: i.description,
-            editorialNote: i.editorialNote,
-            isSpecialIssue: i.isSpecialIssue,
-            issueDoi: i.issueDoi,
-            status: i.status,
-            coverImageId: i.coverImageId,
-            articleCount: i._count.issueArticles,
-            // The fingerprint ties the approval to each article's reviewed content.
-            articles: i.issueArticles.map(
-              ({ article }) => `${article.title} [${sha256Hex(JSON.stringify(article)).slice(0, 12)}]`,
-            ),
-          },
-        };
+        return { journalId: i.journalId, ...describeIssue(i) };
       }
       case 'ARTICLE': {
         const a = await this.prisma.article.findUnique({
           where: { id: resourceId },
-          include: {
-            volume: { select: { volumeNumber: true } },
-            primaryIssue: { select: { issueNumber: true, title: true } },
-            articleAuthors: {
-              orderBy: { authorOrder: 'asc' },
-              include: { author: { select: { fullName: true, affiliation: true, country: true } } },
-            },
-            articleFiles: {
-              where: { isCurrent: true },
-              orderBy: [{ role: 'asc' }, { version: 'asc' }],
-              select: { role: true, label: true, version: true, mediaFileId: true },
-            },
-            references: { orderBy: { order: 'asc' }, select: { citationText: true } },
-          },
+          include: ARTICLE_SNAPSHOT_INCLUDE,
         });
         if (!a || !a.journalId) throw new NotFoundException('Article not found or not linked to a journal.');
-        return {
-          journalId: a.journalId,
-          title: a.title,
-          snapshot: {
-            title: a.title,
-            subtitle: a.subtitle,
-            articleType: a.articleType,
-            abstract: a.abstract,
-            keywords: a.keywords,
-            doi: a.doi,
-            pageRange: a.pageRange,
-            publicationYear: a.publicationYear,
-            publicationDate: a.publicationDate?.toISOString() ?? null,
-            status: a.status,
-            editorialStatus: a.editorialStatus,
-            volumeNumber: a.volume?.volumeNumber ?? null,
-            issueNumber: a.primaryIssue?.issueNumber ?? null,
-            authors: a.articleAuthors.map((aa) => `${aa.author.fullName}${aa.author.affiliation ? ` (${aa.author.affiliation})` : ''}`),
-            files: a.articleFiles.map((f) => `${f.role} v${f.version}`),
-            fileIds: a.articleFiles.map((f) => `${f.role}:${f.mediaFileId}`),
-            authorAffiliations: a.articleAuthors.map((aa) => aa.affiliationSnap),
-            references: a.references.map((r) => r.citationText),
-            slug: a.slug,
-            subjectCategory: a.subjectCategory,
-            license: a.license,
-            copyrightStatement: a.copyrightStatement,
-            fundingStatement: a.fundingStatement,
-            conflictOfInterest: a.conflictOfInterest,
-            acknowledgements: a.acknowledgements,
-            authorContributions: a.authorContributions,
-            dataAvailability: a.dataAvailability,
-            ethicsStatement: a.ethicsStatement,
-            aiDisclosure: a.aiDisclosure,
-          },
-        };
+        return { journalId: a.journalId, ...describeArticle(a) };
       }
       case 'SPECIAL_ISSUE': {
         const s = await this.prisma.specialIssue.findUnique({ where: { id: resourceId } });
@@ -464,7 +317,8 @@ export class SupervisoryService {
     }
   }
 
-  private async notifySuperAdmins(params: {
+  /** Runs after the change is stored; never call it inside a transaction. */
+  async notifySuperAdmins(params: {
     journalId: string;
     journalName: string;
     title: string;
@@ -516,10 +370,11 @@ export class SupervisoryService {
     }
   }
 
-  private async notifyJournalEditors(params: {
+  /** Tells the journal's editors and the people who submitted the work. Never call it inside a transaction. */
+  async notifyJournalEditors(params: {
     journalId: string;
     journalName: string;
-    submittedById?: string | null;
+    submitterIds?: string[];
     title: string;
     referenceCode: string;
     resourceTitle: string;
@@ -540,12 +395,13 @@ export class SupervisoryService {
     });
     const recipients = new Map<string, { id: string; email: string; fullName: string }>();
     for (const a of assignments) recipients.set(a.user.id, a.user);
-    if (params.submittedById && !recipients.has(params.submittedById)) {
-      const sub = await this.prisma.adminUser.findUnique({
-        where: { id: params.submittedById },
+    const otherSubmitters = (params.submitterIds ?? []).filter((id) => !recipients.has(id));
+    if (otherSubmitters.length > 0) {
+      const submitters = await this.prisma.adminUser.findMany({
+        where: { id: { in: otherSubmitters } },
         select: { id: true, email: true, fullName: true },
       });
-      if (sub) recipients.set(sub.id, sub);
+      for (const submitter of submitters) recipients.set(submitter.id, submitter);
     }
 
     const link = params.reviewId
@@ -648,7 +504,7 @@ export class SupervisoryService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const deadline = new Date(Date.now() + policy.defaultDeadlineDays * 86_400_000);
+    const deadline = new Date(Date.now() + policy.defaultDeadlineDays * DAY_MS);
 
     let saved;
     let isResubmission = false;
@@ -926,19 +782,26 @@ export class SupervisoryService {
   /**
    * Readies a volume, issue or article for a decision made while looking at its live content.
    * The review always carries a snapshot of exactly that content, so an approval cannot cover anything else.
+   * A sent-back item cannot be approved before the editor has submitted it again.
    */
   async preparePublicationReview(
     actor: RequestAdminContext,
     resourceType: 'VOLUME' | 'ISSUE' | 'ARTICLE',
     resourceId: string,
+    decision: 'APPROVE' | 'REQUEST_CHANGES',
   ): Promise<string> {
     const { journalId, title, snapshot } = await this.fetchResourceSnapshot(resourceType, resourceId);
     const existing = await this.prisma.reviewRequest.findFirst({
       where: { journalId, resourceType, resourceId, status: { notIn: ['REJECTED', ...INACTIVE_REVIEW_STATUSES] } },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, currentVersion: true },
+      select: { id: true, currentVersion: true, status: true },
     });
-    const changeSummary = 'Live content reviewed on the publication review screen.';
+    if (decision === 'APPROVE' && existing?.status === 'CHANGES_REQUESTED') {
+      throw new ConflictException(
+        `"${title}" was sent back for changes and the editor has not submitted it again, so it cannot be approved yet.`,
+      );
+    }
+    const changeSummary = LIVE_REVIEW_SUMMARY;
 
     return this.prisma.$transaction(async (tx) => {
       if (!existing) {
@@ -967,7 +830,7 @@ export class SupervisoryService {
 
       const versionNumber = existing.currentVersion + 1;
       const claimed = await tx.reviewRequest.updateMany({
-        where: { id: existing.id, currentVersion: existing.currentVersion },
+        where: { id: existing.id, currentVersion: existing.currentVersion, status: existing.status },
         data: { status: 'PENDING_REVIEW', currentVersion: versionNumber, resourceTitle: title },
       });
       if (claimed.count !== 1) throw new ConflictException(CONCURRENT_UPDATE_MESSAGE);
@@ -1040,7 +903,7 @@ export class SupervisoryService {
     const policy = await this.getEffectivePolicy(journal.id, resourceType);
     const nextDeadline = input.deadline
       ? new Date(input.deadline)
-      : new Date(Date.now() + policy.defaultDeadlineDays * 86_400_000);
+      : new Date(Date.now() + policy.defaultDeadlineDays * DAY_MS);
     const priority: ReviewPriority = input.priority ?? 'NORMAL';
 
     // Reuse existing open request only when targeting a specific non-journal resource without a custom title
@@ -1490,7 +1353,7 @@ export class SupervisoryService {
       await this.notifyJournalEditors({
         journalId: req.journalId,
         journalName: req.journal.acronym,
-        submittedById: req.submittedById,
+        submitterIds: req.submittedById ? [req.submittedById] : [],
         title: `${labelMap[effectiveDecision]} (${req.referenceCode})`,
         referenceCode: req.referenceCode,
         resourceTitle: req.resourceTitle,
