@@ -34,8 +34,8 @@ export function setDevEditorialRole(role: 'CHIEF_EDITOR' | 'EDITORIAL_BOARD'): v
   }
 }
 
-export function getPortalHome(mode: PortalMode, devRole?: DevRole): string {
-  if (mode === 'editorial') return (devRole ?? getActiveDevRole()) === 'EDITORIAL_BOARD' ? '/board' : '/editorial';
+export function getPortalHome(mode: PortalMode): string {
+  if (mode === 'editorial') return '/editorial';
   if (mode === 'reviewer') return '/reviewer';
   return '/platform-admin';
 }

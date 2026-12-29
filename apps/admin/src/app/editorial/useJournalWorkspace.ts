@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import type { AuthenticatedAdmin } from '@ijfma/shared-types';
 import type { JournalPageRecord } from '@/components/JournalPagesManager';
 import { apiRequest, ApiError, isAbortError } from '@/lib/api';
+import type { EditorialTab } from '@/lib/editorial-tabs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useKeyedResource } from '@/lib/use-keyed-resource';
 import type {
@@ -27,7 +29,7 @@ interface NavigationRow {
   pageSlug: string | null;
 }
 
-interface JournalSetup {
+export interface JournalSetup {
   slug: string;
   acronym: string;
   isPublic: boolean;
@@ -37,13 +39,14 @@ interface JournalSetup {
   navMenuMap: Record<string, string>;
 }
 
-async function fetchJournals(signal: AbortSignal): Promise<JournalOption[]> {
+async function fetchJournals(seesAll: boolean, signal: AbortSignal): Promise<JournalOption[]> {
   const workspaces = await apiRequest<{ journalAssignments: Array<{ journalId: string; journal: JournalOption }> }>(
     '/auth/workspaces',
     { signal },
   );
   if (workspaces.journalAssignments.length > 0) return workspaces.journalAssignments.map((a) => a.journal);
-  // Super Admins hold no journal assignment but may oversee every journal.
+  // Super Admins hold no journal assignment but may oversee every journal. Others would be refused the full list.
+  if (!seesAll) return [];
   return (await apiRequest<{ data: JournalOption[] }>('/admin/journals', { signal })).data;
 }
 
@@ -86,48 +89,53 @@ const fetchFeedback = async (journalId: string, signal: AbortSignal) =>
     )
   ).data;
 
-/** Everything the Chief Editor workspace shows for the selected journal, each part loaded on its own. */
-export function useJournalWorkspace() {
-  const [journals, setJournals] = useState<JournalOption[]>([]);
-  const [selectedJournalId, setSelectedJournalId] = useState('');
-  const [journalsError, setJournalsError] = useState<string | null>(null);
-  const [poolQuery, setPoolQuery] = useState('');
-  const debouncedPoolQuery = useDebouncedValue(poolQuery.trim());
+/** Journals the signed-in person edits. `null` while they load. */
+export function useEditorialJournals(user: AuthenticatedAdmin | null): { journals: JournalOption[] | null; error: string | null } {
+  const [journals, setJournals] = useState<JournalOption[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
+  const userId = user?.id;
+  const seesAll = Boolean(user?.roles.includes('SUPER_ADMIN'));
   useEffect(() => {
+    if (!userId) return;
     const controller = new AbortController();
-    fetchJournals(controller.signal)
-      .then((list) => {
-        setJournals(list);
-        setSelectedJournalId((current) => current || (list[0]?.id ?? ''));
-      })
+    fetchJournals(seesAll, controller.signal)
+      .then(setJournals)
       .catch((err: unknown) => {
         if (isAbortError(err)) return;
-        setJournalsError(err instanceof ApiError ? err.message : 'Unable to load assigned journals.');
+        setError(err instanceof ApiError ? err.message : 'Unable to load assigned journals.');
       });
     return () => controller.abort();
-  }, []);
+  }, [userId, seesAll]);
 
-  const key = selectedJournalId || null;
-  const core = useKeyedResource(key, fetchCore);
+  return { journals, error };
+}
+
+/**
+ * What the tabs show for the selected journal, each part loaded on its own. Only parts behind one of `tabs` are
+ * requested, because the API refuses the others.
+ */
+export function useJournalWorkspace(journalId: string, tabs: readonly EditorialTab[]) {
+  const [poolQuery, setPoolQuery] = useState('');
+  const debouncedPoolQuery = useDebouncedValue(poolQuery.trim());
+  const keyFor = (tab: EditorialTab) => (journalId && tabs.includes(tab) ? journalId : null);
+
+  const core = useKeyedResource(keyFor('manuscripts'), fetchCore);
   // Kept apart from the rest so that refreshing papers or searching reviewers never discards unsaved profile edits.
-  const profile = useKeyedResource(key, fetchProfile);
-  const setup = useKeyedResource(key, fetchSetup);
-  const analytics = useKeyedResource(key, fetchAnalytics);
-  const feedback = useKeyedResource(key, fetchFeedback);
+  const profile = useKeyedResource(keyFor('profile'), fetchProfile);
+  const setup = useKeyedResource(keyFor('pages'), fetchSetup);
+  const analytics = useKeyedResource(keyFor('analytics'), fetchAnalytics);
+  const feedback = useKeyedResource(keyFor('feedback'), fetchFeedback);
   const pool = useKeyedResource(
-    key,
-    async (journalId, signal) => {
-      const qs = new URLSearchParams({ journalId, ...(debouncedPoolQuery ? { q: debouncedPoolQuery } : {}) });
+    keyFor('reviewers'),
+    async (id, signal) => {
+      const qs = new URLSearchParams({ journalId: id, ...(debouncedPoolQuery ? { q: debouncedPoolQuery } : {}) });
       return (await apiRequest<{ data: ReviewerPoolItem[] }>(`/editorial/reviewers/pool?${qs}`, { signal })).data;
     },
     debouncedPoolQuery,
   );
 
   return {
-    journals,
-    selectedJournalId,
-    setSelectedJournalId,
     overview: core.data?.overview ?? null,
     manuscripts: core.data?.manuscripts ?? [],
     team: core.data?.team ?? [],
@@ -136,12 +144,14 @@ export function useJournalWorkspace() {
     setup: setup.data,
     setupError: setup.error,
     reloadSetup: setup.reload,
-    journalAnalytics: analytics.data,
+    analytics: analytics.data,
     feedbackItems: feedback.data ?? [],
     pool: pool.data ?? [],
+    poolError: pool.error,
     poolQuery,
     setPoolQuery,
-    error: journalsError ?? core.error ?? pool.error,
+    /** Failures of parts that have no place of their own to say so. */
+    error: core.error ?? profile.error ?? analytics.error ?? feedback.error,
     reload: core.reload,
   };
 }

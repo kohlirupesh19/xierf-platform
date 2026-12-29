@@ -931,7 +931,7 @@ export type ReviewRecommendation = 'ACCEPT' | 'MINOR_REVISION' | 'MAJOR_REVISION
 export type ReviewModel = 'DOUBLE_ANONYMOUS' | 'SINGLE_ANONYMOUS' | 'OPEN';
 
 export interface WorkspaceOption {
-  key: 'platform-admin' | 'editorial' | 'editor' | 'board' | 'reviewer' | 'author' | 'cms';
+  key: 'platform-admin' | 'editorial' | 'reviewer' | 'author' | 'cms';
   label: string;
   href: string;
   description: string;

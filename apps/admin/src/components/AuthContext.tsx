@@ -23,7 +23,6 @@ import {
 import { getSessionEndPath, type SessionEndReason } from '@/lib/session-end';
 import { SELECTED_JOURNAL_STORAGE_KEY } from '@/lib/storage-keys';
 import {
-  getActiveDevRole,
   getPortalHome,
   getPortalMode,
   isDevAuthDisabledClient,
@@ -112,7 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (loading) return;
 
     if (devBypass) {
-      const home = getPortalHome(portalMode, getActiveDevRole());
+      const home = getPortalHome(portalMode);
       if (pathname === '/' || isLoginEntryRoute(pathname)) {
         router.replace(home);
         return;
@@ -148,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const endSession = useCallback(
     async (reason?: SessionEndReason) => {
       if (devBypass) {
-        router.replace(getPortalHome(portalMode, getActiveDevRole()));
+        router.replace(getPortalHome(portalMode));
         return;
       }
       const roles = user?.roles ?? [];
@@ -184,10 +183,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (role: 'CHIEF_EDITOR' | 'EDITORIAL_BOARD') => {
       if (!devBypass || portalMode !== 'editorial') return;
       setDevEditorialRole(role);
-      await refresh();
-      router.replace(role === 'EDITORIAL_BOARD' ? '/board' : '/editorial');
+      // A full load, so nothing the previous role had on screen stays.
+      window.location.assign(getPortalHome(portalMode));
     },
-    [devBypass, portalMode, refresh, router],
+    [devBypass, portalMode],
   );
 
   const hasPermission = useCallback(

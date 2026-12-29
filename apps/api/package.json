@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "provision-admin": "tsx src/scripts/provision-admin.ts",
     "pretest": "tsc -p tsconfig.json",
-    "test": "node --test dist/common/security.test.js dist/common/journal-scope.test.js dist/auth/internal-auth.test.js dist/editorial/workflow.test.js dist/editorial/manuscript-access.test.js dist/supervisory/approval-snapshot.test.js dist/supervisory/resource-snapshots.test.js dist/admin/journal-content.test.js dist/mailer/mailer.test.js dist/integration/security-flows.test.js dist/integration/volume-bundle.test.js"
+    "test": "node --test dist/common/security.test.js dist/common/journal-scope.test.js dist/auth/internal-auth.test.js dist/editorial/workflow.test.js dist/editorial/manuscript-access.test.js dist/supervisory/approval-snapshot.test.js dist/supervisory/resource-snapshots.test.js dist/admin/journal-content.test.js dist/mailer/mailer.test.js dist/integration/security-flows.test.js dist/integration/volume-bundle.test.js dist/integration/editorial-tabs.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.758.0",

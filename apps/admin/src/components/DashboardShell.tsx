@@ -4,56 +4,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3,
   Bell,
-  BookCopy,
-  BookOpen,
-  Building2,
   ChevronDown,
   ChevronRight,
-  ClipboardCheck,
   ExternalLink,
-  FileText,
-  FolderOpen,
-  Layers,
-  LayoutDashboard,
   LogOut,
-  Megaphone,
   Menu,
-  Newspaper,
   PanelLeftClose,
   PanelLeftOpen,
-  Scale,
-  ScrollText,
   Search,
   Settings,
-  ShieldCheck,
-  UserCheck,
-  UserCog,
-  Users,
   X,
 } from 'lucide-react';
-import { PERMISSIONS, type PermissionCode, type WorkspaceOption } from '@ijfma/shared-types';
+import type { WorkspaceOption } from '@ijfma/shared-types';
 import { apiRequest, WEBSITE_URL } from '@/lib/api';
+import { buildNavForUser, isNavItemActive, type NavItem } from '@/lib/dashboard-nav';
 import { useAuth } from './AuthContext';
 import { InternalLink } from './InternalLink';
 import { JournalSelector } from './JournalSelector';
 import { getPortalMode, isDevAuthDisabledClient, PORTAL_URLS } from '@/lib/portal-mode';
 import { getHomeForSession } from '@/lib/role-routing';
-
-interface NavItem {
-  label: string;
-  href: string;
-  icon: React.ComponentType<{ className?: string }>;
-  permission?: PermissionCode;
-  exact?: boolean;
-}
-
-interface NavSection {
-  key: string;
-  heading: string;
-  items: NavItem[];
-}
 
 interface NotificationItem {
   id: string;
@@ -66,157 +36,6 @@ interface NotificationItem {
 
 const STORAGE_COLLAPSED_GROUPS = 'xierf_nav_collapsed_groups_v1';
 const STORAGE_COMPACT_RAIL = 'xierf_nav_compact_rail_v1';
-
-function buildNavForUser(
-  roles: string[],
-  hasPermission: (p: PermissionCode) => boolean,
-): NavSection[] {
-  const isSuperAdmin = roles.includes('SUPER_ADMIN');
-  const isChiefEditor = roles.includes('CHIEF_EDITOR');
-  const isBoardOrEditor = roles.some((r) =>
-    ['MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'].includes(r),
-  );
-  const isReviewer = roles.includes('REVIEWER');
-  const isAuthor = roles.includes('AUTHOR');
-
-  // 1. SUPER ADMIN — Simple, plain-word sidebar (easy for anyone to use)
-  if (isSuperAdmin) {
-    return [
-      {
-        key: 'home',
-        heading: 'Home',
-        items: [
-          { label: 'Home', href: '/platform-admin', icon: LayoutDashboard, exact: true },
-          { label: 'Volumes & Articles', href: '/platform-admin/publications', icon: BookOpen },
-          { label: 'Ask for Changes', href: '/platform-admin/reviews', icon: ClipboardCheck },
-          { label: 'Stats', href: '/platform-admin/analytics', icon: BarChart3 },
-        ],
-      },
-      {
-        key: 'journals-people',
-        heading: 'Journals',
-        items: [
-          { label: 'Check Journals', href: '/platform-admin/journal-monitoring', icon: Layers },
-          { label: 'Chief Editors', href: '/platform-admin/assignments', icon: UserCheck },
-          { label: 'Users', href: '/administrators', icon: UserCog },
-          { label: 'Rules', href: '/platform-admin/policies', icon: Scale },
-        ],
-      },
-      {
-        key: 'main-website',
-        heading: 'Main Website',
-        items: [
-          { label: 'Website Home', href: '/platform-admin/website', icon: Layers },
-          { label: 'Policies', href: '/pages', icon: ScrollText },
-          { label: 'Blog & News', href: '/blogs', icon: Newspaper },
-          { label: 'Notices', href: '/announcements', icon: Megaphone },
-          { label: 'Files & Images', href: '/media', icon: FolderOpen },
-          { label: 'Site Settings', href: '/publisher-settings', icon: Building2 },
-        ],
-      },
-      {
-        key: 'messages-safety',
-        heading: 'Messages & Safety',
-        items: [
-          { label: 'Messages', href: '/platform-admin/messages', icon: Bell },
-          { label: 'History', href: '/platform-admin/activity', icon: ScrollText },
-          { label: 'Sign-in Safety', href: '/security', icon: ShieldCheck },
-          { label: 'My Account', href: '/account', icon: Settings },
-        ],
-      },
-    ];
-  }
-
-  // 2. CHIEF EDITOR — Simple, plain-word sidebar for assigned journal
-  if (isChiefEditor) {
-    const pubItems: NavItem[] = [];
-    if (hasPermission(PERMISSIONS.VOLUMES_MANAGE)) pubItems.push({ label: 'Volumes', href: '/volumes', icon: BookCopy });
-    if (hasPermission(PERMISSIONS.ISSUES_MANAGE)) pubItems.push({ label: 'Issues', href: '/issues', icon: BookOpen });
-    if (hasPermission(PERMISSIONS.ARTICLES_MANAGE)) pubItems.push({ label: 'Articles', href: '/articles', icon: FileText });
-    if (hasPermission(PERMISSIONS.MEDIA_MANAGE)) pubItems.push({ label: 'Files & Images', href: '/media', icon: FolderOpen });
-
-    const sections: NavSection[] = [
-      {
-        key: 'ce-journal',
-        heading: 'My Journal',
-        items: [
-          { label: 'Home', href: '/editorial', icon: Scale, exact: true },
-          { label: 'Change Requests', href: '/editorial?tab=feedback', icon: Bell },
-          { label: 'Pages', href: '/editorial?tab=pages', icon: ScrollText },
-          { label: 'Menu', href: '/editorial?tab=navigation', icon: Layers },
-          { label: 'Journal Info', href: '/editorial?tab=profile', icon: Building2 },
-        ],
-      },
-      {
-        key: 'ce-work',
-        heading: 'Work & Team',
-        items: [
-          { label: 'Tasks', href: '/editorial?tab=tasks', icon: ClipboardCheck },
-          { label: 'Papers', href: '/editorial?tab=manuscripts', icon: FileText },
-          { label: 'Team', href: '/editorial?tab=board', icon: Users },
-          { label: 'Reviewers', href: '/editorial?tab=reviewers', icon: UserCheck },
-          { label: 'Stats', href: '/editorial?tab=analytics', icon: BarChart3 },
-        ],
-      },
-    ];
-    if (pubItems.length > 0) {
-      sections.push({ key: 'ce-books', heading: 'Publishing', items: pubItems });
-    }
-    if (isAuthor) {
-      sections.push({
-        key: 'ce-author',
-        heading: 'My Papers',
-        items: [{ label: 'My Submissions', href: '/author', icon: FileText }],
-      });
-    }
-    sections.push({
-      key: 'ce-account',
-      heading: 'Account',
-      items: [{ label: 'My Account', href: '/account', icon: Settings }],
-    });
-    return sections;
-  }
-
-  // 3. EDITORIAL BOARD / EDITOR
-  if (isBoardOrEditor) {
-    const items: NavItem[] = [{ label: 'My Tasks & Papers', href: '/board', icon: ClipboardCheck }];
-    if (hasPermission(PERMISSIONS.VOLUMES_MANAGE)) items.push({ label: 'Volumes', href: '/volumes', icon: BookCopy });
-    if (hasPermission(PERMISSIONS.ISSUES_MANAGE)) items.push({ label: 'Issues', href: '/issues', icon: BookOpen });
-    if (hasPermission(PERMISSIONS.ARTICLES_MANAGE)) items.push({ label: 'Articles', href: '/articles', icon: FileText });
-    const sections: NavSection[] = [{ key: 'board-ws', heading: 'My Work', items }];
-    if (isReviewer) {
-      sections.push({ key: 'rev-ws', heading: 'Reviews', items: [{ label: 'Papers to Review', href: '/reviewer', icon: ClipboardCheck }] });
-    }
-    if (isAuthor) {
-      sections.push({ key: 'auth-ws', heading: 'My Papers', items: [{ label: 'My Submissions', href: '/author', icon: FileText }] });
-    }
-    sections.push({ key: 'acc', heading: 'Account', items: [{ label: 'My Account', href: '/account', icon: Settings }] });
-    return sections;
-  }
-
-  // 4. REVIEWER & / OR AUTHOR (Strictly isolated)
-  const isolated: NavSection[] = [];
-  if (isReviewer) {
-    isolated.push({
-      key: 'rev',
-      heading: 'My Reviews',
-      items: [{ label: 'Papers to Review', href: '/reviewer', icon: ClipboardCheck }],
-    });
-  }
-  if (isAuthor) {
-    isolated.push({
-      key: 'auth',
-      heading: 'My Papers',
-      items: [{ label: 'My Submissions', href: '/author', icon: FileText }],
-    });
-  }
-  isolated.push({
-    key: 'acc',
-    heading: 'Account',
-    items: [{ label: 'My Account', href: '/account', icon: Settings }],
-  });
-  return isolated;
-}
 
 function getInitials(name: string): string {
   return name
@@ -231,11 +50,14 @@ export function DashboardShell({
   title,
   breadcrumb,
   actions,
+  search,
   children,
 }: {
   title: string;
   breadcrumb?: string;
   actions?: React.ReactNode;
+  /** Query of the address, from pages that change it without leaving, so the menu follows. */
+  search?: string;
   children: React.ReactNode;
 }) {
   const { user, loading, logout, hasPermission, switchDevEditorialRole } = useAuth();
@@ -342,7 +164,7 @@ export function DashboardShell({
 
   const navSections = useMemo(() => {
     if (!user) return [];
-    const base = buildNavForUser(user.roles, hasPermission);
+    const base = buildNavForUser(user, hasPermission, portalMode);
     const q = navQuery.trim().toLowerCase();
     if (!q) return base;
     return base
@@ -354,7 +176,7 @@ export function DashboardShell({
         ),
       }))
       .filter((sec) => sec.items.length > 0);
-  }, [user, hasPermission, navQuery]);
+  }, [user, hasPermission, portalMode, navQuery]);
 
   if (loading) {
     return (
@@ -372,32 +194,7 @@ export function DashboardShell({
       pathname,
     );
 
-  const isActiveHref = (item: NavItem) => {
-    const [clean, queryPart] = item.href.split('?');
-    if (queryPart) {
-      if (pathname !== clean) return false;
-      const expected = new URLSearchParams(queryPart);
-      const actual = new URLSearchParams(currentSearch);
-      for (const [k, v] of expected.entries()) {
-        if (actual.get(k) !== v) return false;
-      }
-      return true;
-    }
-    if (item.exact) {
-      return pathname === clean && (!currentSearch || currentSearch === '?');
-    }
-    if (pathname === clean) {
-      // Do not also highlight parent link when a specific query-tab sibling is active
-      if (clean === '/platform-admin/reviews' && /status=|overdue=|priority=|resourceType=/.test(currentSearch)) {
-        return false;
-      }
-      if (clean === '/editorial' && /tab=/.test(currentSearch)) {
-        return false;
-      }
-      return true;
-    }
-    return pathname.startsWith(`${clean}/`);
-  };
+  const isActiveHref = (item: NavItem) => isNavItemActive(item, pathname, search ?? currentSearch);
 
   const sidebarContent = (isMobileDrawer = false) => {
     const narrow = compact && !isMobileDrawer;

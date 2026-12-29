@@ -6,8 +6,8 @@
 /** Old sign-in pages and the workspace each of them opened. */
 const SIGN_IN_PAGES = {
   '/editorial/login': '/editorial',
-  '/board/login': '/board',
-  '/editor/login': '/board',
+  '/board/login': '/editorial',
+  '/editor/login': '/editorial',
   '/reviewer/login': '/reviewer',
   '/author/login': '/author',
 };
@@ -17,7 +17,7 @@ const SIGN_IN_PAGES = {
  *
  * @type {Array<import('next/dist/lib/load-custom-routes').Redirect & { permanent: false }>}
  */
-const legacyRedirects = Object.entries(SIGN_IN_PAGES).flatMap(([source, workspace]) => [
+const signInRedirects = Object.entries(SIGN_IN_PAGES).flatMap(([source, workspace]) => [
   {
     source,
     missing: [{ type: 'query', key: 'next' }],
@@ -26,5 +26,14 @@ const legacyRedirects = Object.entries(SIGN_IN_PAGES).flatMap(([source, workspac
   },
   { source, destination: '/login', permanent: false },
 ]);
+
+/** The Editorial Board had its own dashboard before it became a tab of the editorial one. */
+const BOARD_PAGES = ['/board', '/editor'];
+
+/** @type {typeof signInRedirects} */
+const legacyRedirects = [
+  ...signInRedirects,
+  ...BOARD_PAGES.map((source) => ({ source, destination: '/editorial?tab=my-work', permanent: false })),
+];
 
 module.exports = { legacyRedirects };

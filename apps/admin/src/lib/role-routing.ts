@@ -6,16 +6,11 @@
 import { getPortalHome, isPathAllowedForPortal, type PortalMode } from './portal-mode';
 import { toSafeInternalPath } from './safe-path';
 
+export const EDITORIAL_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'];
+
 export function getHomeForRoles(roles: string[]): string {
   if (roles.includes('SUPER_ADMIN')) return '/platform-admin';
-  if (roles.includes('CHIEF_EDITOR')) return '/editorial';
-  if (
-    roles.includes('MANAGING_EDITOR') ||
-    roles.includes('EDITOR') ||
-    roles.includes('EDITORIAL_BOARD')
-  ) {
-    return '/board';
-  }
+  if (EDITORIAL_ROLES.some((role) => roles.includes(role))) return '/editorial';
   if (roles.includes('REVIEWER')) return '/reviewer';
   if (roles.includes('AUTHOR')) return '/author';
   // Publishing staff roles exist but have no dashboard of their own.
@@ -66,7 +61,6 @@ export function getLoginForPath(path: string): string {
   return `${LOGIN_PATH}?${NEXT_PARAM}=${encodeURIComponent(next)}`;
 }
 
-const EDITORIAL_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'];
 const STAFF_ROLES = [
   'SUPER_ADMIN',
   ...EDITORIAL_ROLES,
@@ -93,8 +87,6 @@ const ROUTE_RULES: readonly RouteRule[] = [
   // Journal administrators follow review links from the volume, issue and article lists.
   { prefix: '/editorial/reviews', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES, 'PUBLISHER_ADMIN', 'JOURNAL_ADMIN'] },
   { prefix: '/editorial', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
-  { prefix: '/editor', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
-  { prefix: '/board', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES] },
   { prefix: '/reviewer', roles: ['REVIEWER'] },
   { prefix: '/author', roles: ['AUTHOR'] },
   { prefix: '/manuscripts', roles: ['SUPER_ADMIN', ...EDITORIAL_ROLES, 'PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'AUTHOR'] },
@@ -134,8 +126,7 @@ export function resolveAuthorizedRedirect(
 
 /** The start screen for a user inside a portal build: always a screen that portal and the user's roles both allow. */
 export function getHomeForSession(roles: string[], mode: PortalMode): string {
-  const devRole = roles.includes('CHIEF_EDITOR') || roles.includes('SUPER_ADMIN') ? 'CHIEF_EDITOR' : 'EDITORIAL_BOARD';
-  const candidates = [getHomeForRoles(roles), getPortalHome(mode, devRole)];
+  const candidates = [getHomeForRoles(roles), getPortalHome(mode)];
   return (
     candidates.find((path) => isPathAllowedForPortal(path, mode) && isPathAllowedForRoles(path, roles)) ?? '/account'
   );

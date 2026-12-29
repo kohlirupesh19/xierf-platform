@@ -220,7 +220,7 @@ export class EditorialTasksController {
           journalId,
           title: `New Task (${assignee.journal.acronym})`,
           message: `${actor.fullName} assigned you: "${body.title}"`,
-          linkUrl: isReviewerAssignee ? '/reviewer' : '/board',
+          linkUrl: isReviewerAssignee ? '/reviewer' : '/editorial?tab=my-work',
         },
       })
       .catch(() => undefined);
