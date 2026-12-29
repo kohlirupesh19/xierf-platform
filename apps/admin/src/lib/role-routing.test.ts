@@ -59,7 +59,7 @@ describe('route guard', () => {
 
   it('gives a person with an unused staff role the home of their other role', () => {
     assert.equal(getHomeForRoles(['JOURNAL_ADMIN', 'REVIEWER']), '/reviewer');
-    assert.equal(getHomeForRoles(['CONTENT_EDITOR', 'EDITOR']), '/board');
+    assert.equal(getHomeForRoles(['CONTENT_EDITOR', 'EDITOR']), '/editorial');
   });
 
   it('holds users with a pending password change or MFA enrolment on the right account tab', () => {
@@ -94,8 +94,8 @@ describe('route guard', () => {
 
 describe('sign-in page', () => {
   const HOMES: Record<string, string> = {
-    SUPER_ADMIN: '/platform-admin', CHIEF_EDITOR: '/editorial', MANAGING_EDITOR: '/board', EDITOR: '/board',
-    EDITORIAL_BOARD: '/board', PUBLISHER_ADMIN: '/account', JOURNAL_ADMIN: '/account', CONTENT_ADMIN: '/account',
+    SUPER_ADMIN: '/platform-admin', CHIEF_EDITOR: '/editorial', MANAGING_EDITOR: '/editorial', EDITOR: '/editorial',
+    EDITORIAL_BOARD: '/editorial', PUBLISHER_ADMIN: '/account', JOURNAL_ADMIN: '/account', CONTENT_ADMIN: '/account',
     CONTENT_EDITOR: '/account', READ_ONLY_AUDITOR: '/account', REVIEWER: '/reviewer', AUTHOR: '/author',
   };
 

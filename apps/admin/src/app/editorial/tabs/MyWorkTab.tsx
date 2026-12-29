@@ -4,9 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Clock, ExternalLink, Play } from 'lucide-react';
 import { MANUSCRIPT_STATUS_LABELS, type ManuscriptStatus } from '@ijfma/shared-types';
-import { DashboardShell } from '@/components/DashboardShell';
+import { useAuth } from '@/components/AuthContext';
 import { InternalLink } from '@/components/InternalLink';
 import { apiRequest, ApiError, formatDateOnly } from '@/lib/api';
+import { withJournal } from '@/lib/editorial-tabs';
 
 interface TaskItem {
   id: string;
@@ -42,7 +43,9 @@ const STATUS_LABEL: Record<string, string> = {
   DONE: 'DONE',
 };
 
-export default function EditorialBoardWorkspacePage() {
+/** Tasks and papers of the signed-in person, across all their journals. */
+export function MyWorkTab() {
+  const { refresh } = useAuth();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [manuscripts, setManuscripts] = useState<ManuscriptRow[]>([]);
   const [doneTargetId, setDoneTargetId] = useState<string | null>(null);
@@ -58,10 +61,12 @@ export default function EditorialBoardWorkspacePage() {
       ]);
       setTasks(tRes.data);
       setManuscripts(mRes.data);
+      // Open tasks decide which tabs this person may use, so a new or finished task must take effect here too.
+      await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load your workspace.');
     }
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     void load();
@@ -88,7 +93,7 @@ export default function EditorialBoardWorkspacePage() {
   }
 
   return (
-    <DashboardShell title="My Tasks & Papers" breadcrumb="Board Member Workspace">
+    <div>
       {error && <div role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
       {notice && <div role="status" className="mb-4 rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
 
@@ -138,7 +143,7 @@ export default function EditorialBoardWorkspacePage() {
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <InternalLink
-                  href={t.targetUrl}
+                  href={withJournal(t.targetUrl, t.journal.id)}
                   className="inline-flex items-center gap-1 rounded border border-border-hairline bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-900 hover:bg-slate-50"
                 >
                   <ExternalLink className="h-3 w-3" /> Open Work Area
@@ -248,6 +253,6 @@ export default function EditorialBoardWorkspacePage() {
           </table>
         </div>
       </section>
-    </DashboardShell>
+    </div>
   );
 }

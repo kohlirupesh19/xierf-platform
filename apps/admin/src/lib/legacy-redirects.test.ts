@@ -5,8 +5,8 @@ import { resolveAuthorizedRedirect } from './role-routing';
 
 const OLD_SIGN_IN_PAGES: Array<[path: string, role: string, home: string]> = [
   ['/editorial/login', 'CHIEF_EDITOR', '/editorial'],
-  ['/board/login', 'EDITORIAL_BOARD', '/board'],
-  ['/editor/login', 'EDITOR', '/board'],
+  ['/board/login', 'EDITORIAL_BOARD', '/editorial'],
+  ['/editor/login', 'EDITOR', '/editorial'],
   ['/reviewer/login', 'REVIEWER', '/reviewer'],
   ['/author/login', 'AUTHOR', '/author'],
 ];
@@ -29,6 +29,12 @@ describe('old sign-in addresses', () => {
       const rules = legacyRedirects.filter((r) => r.source === source);
       assert.equal(rules.length, 2);
       assert.equal(rules[1].destination, '/login', 'the original query is passed on');
+    }
+  });
+
+  it('include the old Editorial Board page, which is a tab now', () => {
+    for (const source of ['/board', '/editor']) {
+      assert.deepEqual(legacyRedirects.filter((r) => r.source === source).map((r) => r.destination), ['/editorial?tab=my-work'], source);
     }
   });
 

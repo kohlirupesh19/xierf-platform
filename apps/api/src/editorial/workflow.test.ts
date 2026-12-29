@@ -41,9 +41,9 @@ test('every role has a home that exists, the same one as in the dashboard', () =
   const homes: Record<string, string> = {
     SUPER_ADMIN: '/platform-admin',
     CHIEF_EDITOR: '/editorial',
-    MANAGING_EDITOR: '/board',
-    EDITOR: '/board',
-    EDITORIAL_BOARD: '/board',
+    MANAGING_EDITOR: '/editorial',
+    EDITOR: '/editorial',
+    EDITORIAL_BOARD: '/editorial',
     PUBLISHER_ADMIN: '/account',
     JOURNAL_ADMIN: '/account',
     CONTENT_ADMIN: '/account',
@@ -74,7 +74,7 @@ test('computeAuthorizedWorkspaces isolates REVIEWER and AUTHOR from admin consol
   assert.equal(getDefaultHomeForRoles(['AUTHOR']), '/author');
 
   const multiWs = computeAuthorizedWorkspaces(['EDITOR', 'REVIEWER', 'AUTHOR']).map((w) => w.key);
-  assert.equal(multiWs.includes('board'), true);
+  assert.deepEqual(multiWs, ['editorial', 'reviewer', 'author'], 'one editorial workspace for every editorial role');
   assert.equal(multiWs.includes('reviewer'), true);
   assert.equal(multiWs.includes('author'), true);
   assert.equal(multiWs.includes('platform-admin'), false);

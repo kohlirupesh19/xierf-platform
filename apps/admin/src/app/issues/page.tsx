@@ -49,6 +49,16 @@ interface IssueItem {
   supervisoryReview?: { id: string; referenceCode: string; status: string } | null;
 }
 
+/** Not everybody who manages issues may see special issues; for them the list is simply empty. */
+async function fetchSpecialIssues(signal?: AbortSignal): Promise<{ data: SpecialIssueOption[] }> {
+  try {
+    return await apiRequest<{ data: SpecialIssueOption[] }>('/admin/special-issues', { signal });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403) return { data: [] };
+    throw err;
+  }
+}
+
 export default function IssuesPage() {
   const { user, hasPermission } = useAuth();
   const isSuperOnly = Boolean(
@@ -88,7 +98,7 @@ export default function IssuesPage() {
       const [jRes, volRes, siRes, issRes] = await Promise.all([
         apiRequest<{ data: JournalOption[] }>('/admin/journals', { signal }),
         apiRequest<{ data: VolumeOption[] }>('/admin/volumes', { signal }),
-        apiRequest<{ data: SpecialIssueOption[] }>('/admin/special-issues', { signal }),
+        fetchSpecialIssues(signal),
         apiRequest<{ data: IssueItem[] }>(`/admin/issues${qs}`, { signal }),
       ]);
       setJournals(jRes.data);

@@ -24,6 +24,8 @@ import {
 import type { RequestAdminContext } from '../common/decorators';
 import { AuthService, type RequestMeta } from './auth.service';
 
+const EDITORIAL_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'];
+
 export function computeAuthorizedWorkspaces(roles: string[]): WorkspaceOption[] {
   const out: WorkspaceOption[] = [];
   const has = (...names: string[]) => names.some((n) => roles.includes(n));
@@ -44,20 +46,12 @@ export function computeAuthorizedWorkspaces(roles: string[]): WorkspaceOption[] 
       description: 'Main website content, journals, volumes, issues, articles & media.',
     });
   }
-  if (has('SUPER_ADMIN', 'CHIEF_EDITOR')) {
+  if (has('SUPER_ADMIN', ...EDITORIAL_ROLES)) {
     out.push({
       key: 'editorial',
-      label: 'Chief Editor',
+      label: 'Editorial',
       href: '/editorial',
-      description: 'Journal governance, board appointments, delegations, assignments & decisions.',
-    });
-  }
-  if (has('SUPER_ADMIN', 'CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD')) {
-    out.push({
-      key: 'board',
-      label: 'Editorial Board',
-      href: '/board',
-      description: 'Assigned manuscripts, screening, reviewer invitations & recommendations.',
+      description: 'Your tasks and papers, and the journals you edit.',
     });
   }
   if (has('REVIEWER')) {
@@ -82,8 +76,7 @@ export function computeAuthorizedWorkspaces(roles: string[]): WorkspaceOption[] 
 /** Mirrors `getHomeForRoles()` in apps/admin/src/lib/role-routing.ts. */
 export function getDefaultHomeForRoles(roles: string[]): string {
   if (roles.includes('SUPER_ADMIN')) return '/platform-admin';
-  if (roles.includes('CHIEF_EDITOR')) return '/editorial';
-  if (roles.includes('MANAGING_EDITOR') || roles.includes('EDITOR') || roles.includes('EDITORIAL_BOARD')) return '/board';
+  if (EDITORIAL_ROLES.some((role) => roles.includes(role))) return '/editorial';
   if (roles.includes('REVIEWER')) return '/reviewer';
   if (roles.includes('AUTHOR')) return '/author';
   // Publishing staff roles exist but have no dashboard of their own.
