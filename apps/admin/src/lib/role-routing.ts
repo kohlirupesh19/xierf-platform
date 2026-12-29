@@ -1,6 +1,6 @@
 /**
- * Single source of truth for role-based home dashboards and login routes.
- * Mirrors backend `getDefaultHomeForRoles()` in apps/api/src/auth/portal.service.ts.
+ * Single source of truth for role-based home dashboards and sign-in routes.
+ * `getHomeForRoles()` mirrors backend `getDefaultHomeForRoles()` in apps/api/src/auth/portal.service.ts.
  */
 
 import { getPortalHome, isPathAllowedForPortal, type PortalMode } from './portal-mode';
@@ -30,52 +30,48 @@ export function getHomeForRoles(roles: string[]): string {
   return '/';
 }
 
-export function getLoginForRoles(roles: string[]): string {
-  if (roles.includes('SUPER_ADMIN')) return '/platform-admin/login';
-  if (roles.includes('CHIEF_EDITOR')) return '/editorial/login';
-  if (
-    roles.includes('MANAGING_EDITOR') ||
-    roles.includes('EDITOR') ||
-    roles.includes('EDITORIAL_BOARD')
-  ) {
-    return '/board/login';
-  }
-  if (
-    roles.includes('PUBLISHER_ADMIN') ||
-    roles.includes('JOURNAL_ADMIN') ||
-    roles.includes('CONTENT_ADMIN') ||
-    roles.includes('CONTENT_EDITOR') ||
-    roles.includes('READ_ONLY_AUDITOR')
-  ) {
-    return '/login';
-  }
-  if (roles.includes('REVIEWER')) return '/reviewer/login';
-  if (roles.includes('AUTHOR')) return '/author/login';
-  return '/login';
+const LOGIN_PATH = '/login';
+/** Super Admins have no password and sign in with an emailed code on their own page. */
+const SUPER_ADMIN_LOGIN_PATH = '/platform-admin/login';
+/** Query parameter of the sign-in page that holds the page to open afterwards. */
+export const NEXT_PARAM = 'next';
+
+const LOGIN_ENTRY_ROUTES = new Set([LOGIN_PATH, SUPER_ADMIN_LOGIN_PATH, '/verify-otp']);
+const PUBLIC_AUTH_ROUTES = new Set([
+  ...LOGIN_ENTRY_ROUTES,
+  '/verify-email',
+  '/forgot-password',
+  '/reset-password',
+  '/recover-username',
+  '/invitations/accept',
+  '/reviewer/register',
+  '/author/register',
+]);
+
+/** Screens of the sign-in itself, which a signed-in user has no use for. */
+export function isLoginEntryRoute(pathname: string): boolean {
+  return LOGIN_ENTRY_ROUTES.has(pathname);
 }
 
-export function getLoginForPath(pathname: string): string {
-  if (pathname === '/platform-admin' || pathname.startsWith('/platform-admin/')) {
-    return '/platform-admin/login';
-  }
-  if (pathname === '/editorial' || pathname.startsWith('/editorial/')) {
-    return '/editorial/login';
-  }
-  if (
-    pathname === '/board' ||
-    pathname.startsWith('/board/') ||
-    pathname === '/editor' ||
-    pathname.startsWith('/editor/')
-  ) {
-    return '/board/login';
-  }
-  if (pathname === '/reviewer' || pathname.startsWith('/reviewer/')) {
-    return '/reviewer/login';
-  }
-  if (pathname === '/author' || pathname.startsWith('/author/')) {
-    return '/author/login';
-  }
-  return '/login';
+/** Screens that work without being signed in. */
+export function isPublicAuthRoute(pathname: string): boolean {
+  return PUBLIC_AUTH_ROUTES.has(pathname);
+}
+
+export function getLoginForRoles(roles: string[]): string {
+  return roles.includes('SUPER_ADMIN') ? SUPER_ADMIN_LOGIN_PATH : LOGIN_PATH;
+}
+
+const pathnameOf = (path: string): string => path.split(/[?#]/)[0];
+
+/** The sign-in page for somebody who asked for `path` (query included), and returns there afterwards. */
+export function getLoginForPath(path: string): string {
+  const next = toSafeInternalPath(path);
+  if (!next) return LOGIN_PATH;
+  const pathname = pathnameOf(next);
+  if (isWithin(pathname, '/platform-admin')) return SUPER_ADMIN_LOGIN_PATH;
+  if (pathname === '/' || isPublicAuthRoute(pathname)) return LOGIN_PATH;
+  return `${LOGIN_PATH}?${NEXT_PARAM}=${encodeURIComponent(next)}`;
 }
 
 const EDITORIAL_ROLES = ['CHIEF_EDITOR', 'MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'];
@@ -125,12 +121,21 @@ export function isPathAllowedForRoles(pathname: string, roles: readonly string[]
   return allowed.some((role) => roles.includes(role));
 }
 
-/** Follows a requested path after sign-in only when it is internal and open to one of the user's roles. */
-export function resolveAuthorizedRedirect(roles: string[], requestedPath?: string | null): string {
+/**
+ * Where to go after sign-in: the requested page when it is internal, open to one of the user's roles and part of
+ * this portal build, and otherwise the user's own start screen.
+ */
+export function resolveAuthorizedRedirect(
+  roles: string[],
+  requestedPath?: string | null,
+  mode: PortalMode = 'unified',
+): string {
   const path = toSafeInternalPath(requestedPath);
-  if (!path) return getHomeForRoles(roles);
-  const pathname = path.split(/[?#]/)[0];
-  return isPathAllowedForRoles(pathname, roles) ? path : getHomeForRoles(roles);
+  if (!path) return getHomeForSession(roles, mode);
+  const pathname = pathnameOf(path);
+  const isOpen =
+    !isPublicAuthRoute(pathname) && isPathAllowedForPortal(pathname, mode) && isPathAllowedForRoles(pathname, roles);
+  return isOpen ? path : getHomeForSession(roles, mode);
 }
 
 /** The start screen for a user inside a portal build: always a screen that portal and the user's roles both allow. */

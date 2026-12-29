@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, MailCheck } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
-import { getLoginForRoles } from '@/lib/role-routing';
+import { getHomeForRoles, getLoginForPath } from '@/lib/role-routing';
 
 interface InvitePreview {
   email: string;
@@ -99,7 +99,7 @@ function AcceptInvitationInner() {
         {done ? (
           <div className="mt-6 space-y-4 text-center">
             <p className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{done.message}</p>
-            <Link href={getLoginForRoles([done.roleName])} className="block w-full rounded bg-navy-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-800">
+            <Link href={getLoginForPath(getHomeForRoles([done.roleName]))} className="block w-full rounded bg-navy-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-navy-800">
               Proceed to Sign In
             </Link>
           </div>

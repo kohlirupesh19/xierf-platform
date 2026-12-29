@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { isPathAllowedForPortal, type PortalMode } from './portal-mode';
 import {
+  getHomeForRoles,
   getHomeForSession,
+  getLoginForPath,
+  getLoginForRoles,
+  isLoginEntryRoute,
   isPathAllowedForRoles,
+  isPublicAuthRoute,
   resolveAuthorizedRedirect,
   resolveSessionRedirect,
 } from './role-routing';
@@ -52,5 +57,61 @@ describe('route guard', () => {
     assert.equal(resolveAuthorizedRedirect(['AUTHOR'], '/\\evil.example'), '/author');
     assert.equal(resolveAuthorizedRedirect(['AUTHOR'], '/platform-admin'), '/author');
     assert.equal(resolveAuthorizedRedirect(['CHIEF_EDITOR'], '/editorial?tab=pages'), '/editorial?tab=pages');
+  });
+
+  it('never returns to a sign-in screen, which would redirect forever', () => {
+    for (const path of ['/login', '/login?next=/login', '/verify-otp', '/platform-admin/login', '/forgot-password']) {
+      assert.equal(resolveAuthorizedRedirect(['CHIEF_EDITOR'], path), '/editorial', path);
+      assert.equal(resolveAuthorizedRedirect(['SUPER_ADMIN'], path), '/platform-admin', path);
+    }
+  });
+
+  it('keeps the return address inside the portal that was built', () => {
+    assert.equal(resolveAuthorizedRedirect(['REVIEWER', 'AUTHOR'], '/author', 'reviewer'), '/reviewer');
+    assert.equal(resolveAuthorizedRedirect(['REVIEWER', 'AUTHOR'], '/author', 'unified'), '/author');
+  });
+});
+
+describe('sign-in page', () => {
+  const HOMES: Record<string, string> = {
+    SUPER_ADMIN: '/platform-admin', CHIEF_EDITOR: '/editorial', MANAGING_EDITOR: '/board', EDITOR: '/board',
+    EDITORIAL_BOARD: '/board', PUBLISHER_ADMIN: '/', JOURNAL_ADMIN: '/', CONTENT_ADMIN: '/', CONTENT_EDITOR: '/',
+    READ_ONLY_AUDITOR: '/', REVIEWER: '/reviewer', AUTHOR: '/author',
+  };
+
+  it('is the same for every role except Super Admins, who have no password', () => {
+    for (const role of ROLES) {
+      assert.equal(getLoginForRoles([role]), role === 'SUPER_ADMIN' ? '/platform-admin/login' : '/login', role);
+      assert.equal(getHomeForRoles([role]), HOMES[role], role);
+      assert.equal(resolveAuthorizedRedirect([role], null), HOMES[role], role);
+    }
+    assert.equal(getLoginForRoles([]), '/login');
+    assert.equal(getLoginForRoles(['CHIEF_EDITOR', 'SUPER_ADMIN']), '/platform-admin/login');
+  });
+
+  it('remembers the page that asked for it', () => {
+    const next = (path: string) => new URL(getLoginForPath(path), 'http://x').searchParams.get('next');
+    for (const path of ['/author', '/board', '/editorial/reviews/1', '/editorial?tab=feedback&x=1', '/articles']) {
+      assert.equal(getLoginForPath(path).split('?')[0], '/login', path);
+      assert.equal(next(path), path);
+    }
+    for (const path of ['/platform-admin', '/platform-admin/reviews/1']) {
+      assert.equal(getLoginForPath(path), '/platform-admin/login');
+    }
+    // Nothing worth remembering: the start page, the sign-in screens, and addresses outside the dashboard.
+    for (const path of ['/', '/login', '/login?next=/author', '/verify-otp', '//evil.example', '']) {
+      assert.equal(getLoginForPath(path), '/login', path);
+    }
+  });
+
+  it('is open to people who are not signed in', () => {
+    for (const path of ['/login', '/platform-admin/login', '/verify-otp']) {
+      assert.equal(isPublicAuthRoute(path) && isLoginEntryRoute(path), true, path);
+    }
+    for (const path of ['/author/register', '/reviewer/register', '/invitations/accept', '/reset-password']) {
+      assert.equal(isPublicAuthRoute(path), true, path);
+      assert.equal(isLoginEntryRoute(path), false, path);
+    }
+    assert.equal(isPublicAuthRoute('/author'), false);
   });
 });

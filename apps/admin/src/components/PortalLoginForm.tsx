@@ -2,26 +2,23 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError, setCsrfToken } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { SessionEndedNotice } from '@/components/SessionEndedNotice';
-import { resolveAuthorizedRedirect } from '@/lib/role-routing';
+import { getPortalMode, isPathAllowedForPortal } from '@/lib/portal-mode';
+import { ACCOUNT_NOT_LOADED_MESSAGE, readRequestedPath, rememberRequestedPath } from '@/lib/post-login';
 
-export interface PortalLoginConfig {
-  portalTitle: string;
-  portalSubtitle: string;
-  badge: string;
-  defaultRedirect: string;
-  registerHref?: string;
-  registerLabel?: string;
-  showUsernameRecovery?: boolean;
-}
+/** Self-registration, shown only in the portal builds that contain the workspace. */
+const REGISTER_LINKS = [
+  { href: '/author/register', label: 'Create an author account' },
+  { href: '/reviewer/register', label: 'Register as a reviewer' },
+];
 
-export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
+/** The sign-in form for everyone except Super Admins. Each person continues to their own workspace. */
+export function PortalLoginForm() {
   const router = useRouter();
-  const pathname = usePathname();
   const { refresh } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -29,6 +26,7 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const registerLinks = REGISTER_LINKS.filter(({ href }) => isPathAllowedForPortal(href, getPortalMode()));
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -52,19 +50,14 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
       }
 
       if (res.requiresMfa || res.requiresTwoFactor) {
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('xierf_post_login_redirect', config.defaultRedirect);
-          sessionStorage.setItem('xierf_login_origin', pathname);
-        }
+        rememberRequestedPath(readRequestedPath('/login'));
         router.push('/verify-otp');
         return;
       }
 
       if (res.csrfToken) setCsrfToken(res.csrfToken);
-      const me = await refresh();
-      router.replace(
-        me ? resolveAuthorizedRedirect(me.roles, config.defaultRedirect) : config.defaultRedirect,
-      );
+      // AuthProvider opens the requested page once the account is loaded.
+      if (!(await refresh())) setError(ACCOUNT_NOT_LOADED_MESSAGE);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to sign in.');
     } finally {
@@ -79,11 +72,10 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-md bg-navy-900 text-gold-500">
             <Lock className="h-6 w-6" aria-hidden="true" />
           </div>
-          <span className="mt-3 inline-block rounded bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-navy-900">
-            {config.badge}
-          </span>
-          <h1 className="mt-2 text-xl font-bold text-navy-900">{config.portalTitle}</h1>
-          <p className="mt-1 text-xs text-ink-muted">{config.portalSubtitle}</p>
+          <h1 className="mt-4 text-xl font-bold text-navy-900">XIERF Management Dashboard</h1>
+          <p className="mt-1 text-xs text-ink-muted">
+            One sign-in for authors, reviewers, editors and staff. You continue to your own workspace.
+          </p>
         </div>
 
         <SessionEndedNotice />
@@ -99,11 +91,9 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
               <label htmlFor="portal-identifier" className="block text-sm font-medium text-navy-900">
                 Email Address or Username
               </label>
-              {config.showUsernameRecovery && (
-                <Link href="/recover-username" className="text-[11px] font-medium text-slate-brand hover:underline">
-                  Forgot username?
-                </Link>
-              )}
+              <Link href="/recover-username" className="text-xs font-medium text-slate-brand hover:underline">
+                Forgot username?
+              </Link>
             </div>
             <input
               id="portal-identifier"
@@ -115,7 +105,7 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
               spellCheck={false}
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-400 px-3 py-2.5 text-sm"
+              className="mt-1 w-full rounded border border-slate-400 px-3 py-2.5 text-sm text-ink focus:border-navy-900 focus:outline-none focus:ring-2 focus:ring-gold-500/30"
             />
           </div>
 
@@ -136,7 +126,7 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded border border-slate-400 px-3 py-2.5 pr-11 text-sm"
+                className="w-full rounded border border-slate-400 px-3 py-2.5 pr-11 text-sm text-ink focus:border-navy-900 focus:outline-none focus:ring-2 focus:ring-gold-500/30"
               />
               <button
                 type="button"
@@ -168,23 +158,27 @@ export function PortalLoginForm({ config }: { config: PortalLoginConfig }) {
           <span>Centralized XIERF Identity · Email OTP MFA enforced</span>
         </div>
 
-        {config.registerHref && config.registerLabel && (
-          <p className="mt-4 text-center text-xs text-ink-muted">
-            New here?{' '}
-            <Link href={config.registerHref} className="font-semibold text-navy-900 underline">
-              {config.registerLabel}
-            </Link>
-          </p>
+        {registerLinks.length > 0 && (
+          <div className="mt-4 text-center text-xs text-ink-muted">
+            <p>New here?</p>
+            <ul className="mt-1 flex flex-wrap justify-center gap-x-4 gap-y-1">
+              {registerLinks.map((link) => (
+                <li key={link.href}>
+                  <Link href={link.href} className="font-semibold text-navy-900 underline">
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
-        <div className="mt-5 border-t border-slate-200 pt-4 text-center text-[11px] text-ink-muted">
-          <span className="font-semibold">Portals:</span>{' '}
-          <Link href="/platform-admin/login" className="hover:underline">Platform Admin</Link> ·{' '}
-          <Link href="/editorial/login" className="hover:underline">Chief Editor</Link> ·{' '}
-          <Link href="/board/login" className="hover:underline">Editorial Board</Link> ·{' '}
-          <Link href="/reviewer/login" className="hover:underline">Reviewer</Link> ·{' '}
-          <Link href="/author/login" className="hover:underline">Author</Link>
-        </div>
+        <p className="mt-5 border-t border-slate-200 pt-4 text-center text-xs text-ink-muted">
+          Super Admin?{' '}
+          <Link href="/platform-admin/login" className="font-medium text-slate-brand hover:underline">
+            Sign in with an email code
+          </Link>
+        </p>
       </div>
     </div>
   );
