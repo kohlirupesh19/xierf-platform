@@ -36,6 +36,34 @@ test('anonymizeManuscriptForReviewer strips author PII under DOUBLE_ANONYMOUS', 
   assert.ok(open.author);
 });
 
+test('every role has a home that exists, the same one as in the dashboard', () => {
+  // Keep in step with HOMES in apps/admin/src/lib/role-routing.test.ts.
+  const homes: Record<string, string> = {
+    SUPER_ADMIN: '/platform-admin',
+    CHIEF_EDITOR: '/editorial',
+    MANAGING_EDITOR: '/board',
+    EDITOR: '/board',
+    EDITORIAL_BOARD: '/board',
+    PUBLISHER_ADMIN: '/account',
+    JOURNAL_ADMIN: '/account',
+    CONTENT_ADMIN: '/account',
+    CONTENT_EDITOR: '/account',
+    READ_ONLY_AUDITOR: '/account',
+    REVIEWER: '/reviewer',
+    AUTHOR: '/author',
+  };
+  for (const [role, home] of Object.entries(homes)) assert.equal(getDefaultHomeForRoles([role]), home, role);
+  assert.equal(getDefaultHomeForRoles(['JOURNAL_ADMIN', 'REVIEWER']), '/reviewer');
+});
+
+test('only Super Admins can switch to the main website workspace', () => {
+  const website = (role: string) => computeAuthorizedWorkspaces([role]).find((workspace) => workspace.key === 'cms');
+  assert.equal(website('SUPER_ADMIN')?.href, '/platform-admin/website');
+  for (const role of ['PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'CONTENT_ADMIN', 'CHIEF_EDITOR', 'AUTHOR']) {
+    assert.equal(website(role), undefined, role);
+  }
+});
+
 test('computeAuthorizedWorkspaces isolates REVIEWER and AUTHOR from admin consoles', () => {
   const revWs = computeAuthorizedWorkspaces(['REVIEWER']).map((w) => w.key);
   assert.deepEqual(revWs, ['reviewer']);

@@ -42,6 +42,26 @@ describe('route guard', () => {
     }
   });
 
+  it('sends everybody from the start address to their own home', () => {
+    for (const mode of MODES) {
+      for (const role of [...ROLES, 'UNKNOWN_ROLE']) {
+        const target = resolveSessionRedirect({ pathname: '/', tab: null, roles: [role], mode });
+        assert.equal(target, getHomeForSession([role], mode), `${role} in ${mode}`);
+        assert.notEqual(target, '/');
+      }
+    }
+    assert.equal(resolveAuthorizedRedirect(['SUPER_ADMIN'], '/'), '/platform-admin');
+  });
+
+  it('opens the website home only to Super Admins', () => {
+    for (const role of ROLES) assert.equal(isPathAllowedForRoles('/platform-admin/website', [role]), role === 'SUPER_ADMIN', role);
+  });
+
+  it('gives a person with an unused staff role the home of their other role', () => {
+    assert.equal(getHomeForRoles(['JOURNAL_ADMIN', 'REVIEWER']), '/reviewer');
+    assert.equal(getHomeForRoles(['CONTENT_EDITOR', 'EDITOR']), '/board');
+  });
+
   it('holds users with a pending password change or MFA enrolment on the right account tab', () => {
     const base = { roles: ['CHIEF_EDITOR'], mode: 'unified' as const };
     assert.equal(
@@ -75,8 +95,8 @@ describe('route guard', () => {
 describe('sign-in page', () => {
   const HOMES: Record<string, string> = {
     SUPER_ADMIN: '/platform-admin', CHIEF_EDITOR: '/editorial', MANAGING_EDITOR: '/board', EDITOR: '/board',
-    EDITORIAL_BOARD: '/board', PUBLISHER_ADMIN: '/', JOURNAL_ADMIN: '/', CONTENT_ADMIN: '/', CONTENT_EDITOR: '/',
-    READ_ONLY_AUDITOR: '/', REVIEWER: '/reviewer', AUTHOR: '/author',
+    EDITORIAL_BOARD: '/board', PUBLISHER_ADMIN: '/account', JOURNAL_ADMIN: '/account', CONTENT_ADMIN: '/account',
+    CONTENT_EDITOR: '/account', READ_ONLY_AUDITOR: '/account', REVIEWER: '/reviewer', AUTHOR: '/author',
   };
 
   it('is the same for every role except Super Admins, who have no password', () => {

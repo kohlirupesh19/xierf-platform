@@ -16,18 +16,10 @@ export function getHomeForRoles(roles: string[]): string {
   ) {
     return '/board';
   }
-  if (
-    roles.includes('PUBLISHER_ADMIN') ||
-    roles.includes('JOURNAL_ADMIN') ||
-    roles.includes('CONTENT_ADMIN') ||
-    roles.includes('CONTENT_EDITOR') ||
-    roles.includes('READ_ONLY_AUDITOR')
-  ) {
-    return '/';
-  }
   if (roles.includes('REVIEWER')) return '/reviewer';
   if (roles.includes('AUTHOR')) return '/author';
-  return '/';
+  // Publishing staff roles exist but have no dashboard of their own.
+  return '/account';
 }
 
 const LOGIN_PATH = '/login';
@@ -116,6 +108,8 @@ const isWithin = (pathname: string, prefix: string): boolean =>
  * would fail anyway: the API checks every request itself.
  */
 export function isPathAllowedForRoles(pathname: string, roles: readonly string[]): boolean {
+  // The start address has no screen; it only leads to each person's own home.
+  if (pathname === '/') return false;
   if (isWithin(pathname, '/account')) return true;
   const allowed = ROUTE_RULES.find((rule) => isWithin(pathname, rule.prefix))?.roles ?? STAFF_ROLES;
   return allowed.some((role) => roles.includes(role));

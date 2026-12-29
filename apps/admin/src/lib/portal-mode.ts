@@ -35,10 +35,9 @@ export function setDevEditorialRole(role: 'CHIEF_EDITOR' | 'EDITORIAL_BOARD'): v
 }
 
 export function getPortalHome(mode: PortalMode, devRole?: DevRole): string {
-  if (mode === 'admin') return '/platform-admin';
   if (mode === 'editorial') return (devRole ?? getActiveDevRole()) === 'EDITORIAL_BOARD' ? '/board' : '/editorial';
   if (mode === 'reviewer') return '/reviewer';
-  return '/';
+  return '/platform-admin';
 }
 
 export function isPathAllowedForPortal(pathname: string, mode: PortalMode): boolean {
