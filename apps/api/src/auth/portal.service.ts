@@ -36,12 +36,12 @@ export function computeAuthorizedWorkspaces(roles: string[]): WorkspaceOption[] 
       description: 'Global platform governance, journals, users, security & email delivery.',
     });
   }
-  if (has('SUPER_ADMIN', 'PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'CONTENT_ADMIN', 'CONTENT_EDITOR', 'READ_ONLY_AUDITOR')) {
+  if (has('SUPER_ADMIN')) {
     out.push({
       key: 'cms',
-      label: 'Publishing & CMS',
-      href: '/',
-      description: 'Website content, journals builder, volumes, issues, articles & media.',
+      label: 'Main Website',
+      href: '/platform-admin/website',
+      description: 'Main website content, journals, volumes, issues, articles & media.',
     });
   }
   if (has('SUPER_ADMIN', 'CHIEF_EDITOR')) {
@@ -79,16 +79,15 @@ export function computeAuthorizedWorkspaces(roles: string[]): WorkspaceOption[] 
   return out;
 }
 
+/** Mirrors `getHomeForRoles()` in apps/admin/src/lib/role-routing.ts. */
 export function getDefaultHomeForRoles(roles: string[]): string {
   if (roles.includes('SUPER_ADMIN')) return '/platform-admin';
   if (roles.includes('CHIEF_EDITOR')) return '/editorial';
   if (roles.includes('MANAGING_EDITOR') || roles.includes('EDITOR') || roles.includes('EDITORIAL_BOARD')) return '/board';
-  if (roles.includes('PUBLISHER_ADMIN') || roles.includes('JOURNAL_ADMIN') || roles.includes('CONTENT_ADMIN') || roles.includes('CONTENT_EDITOR') || roles.includes('READ_ONLY_AUDITOR')) {
-    return '/';
-  }
   if (roles.includes('REVIEWER')) return '/reviewer';
   if (roles.includes('AUTHOR')) return '/author';
-  return '/';
+  // Publishing staff roles exist but have no dashboard of their own.
+  return '/account';
 }
 
 const JOURNAL_ROLE_PRECEDENCE: Record<string, number> = {

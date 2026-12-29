@@ -9,17 +9,14 @@ import {
   BookCopy,
   BookOpen,
   Building2,
-  CalendarClock,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
   ExternalLink,
   FileText,
   FolderOpen,
-  GitFork,
   Layers,
   LayoutDashboard,
-  Library,
   LogOut,
   Megaphone,
   Menu,
@@ -30,9 +27,7 @@ import {
   ScrollText,
   Search,
   Settings,
-  Shield,
   ShieldCheck,
-  Sparkles,
   UserCheck,
   UserCog,
   Users,
@@ -44,6 +39,7 @@ import { useAuth } from './AuthContext';
 import { InternalLink } from './InternalLink';
 import { JournalSelector } from './JournalSelector';
 import { getPortalMode, isDevAuthDisabledClient, PORTAL_URLS } from '@/lib/portal-mode';
+import { getHomeForSession } from '@/lib/role-routing';
 
 interface NavItem {
   label: string;
@@ -80,9 +76,6 @@ function buildNavForUser(
   const isBoardOrEditor = roles.some((r) =>
     ['MANAGING_EDITOR', 'EDITOR', 'EDITORIAL_BOARD'].includes(r),
   );
-  const isLegacyStaff = roles.some((r) =>
-    ['PUBLISHER_ADMIN', 'JOURNAL_ADMIN', 'CONTENT_ADMIN', 'CONTENT_EDITOR', 'READ_ONLY_AUDITOR'].includes(r),
-  );
   const isReviewer = roles.includes('REVIEWER');
   const isAuthor = roles.includes('AUTHOR');
 
@@ -113,7 +106,7 @@ function buildNavForUser(
         key: 'main-website',
         heading: 'Main Website',
         items: [
-          { label: 'Website Home', href: '/', icon: Layers, exact: true },
+          { label: 'Website Home', href: '/platform-admin/website', icon: Layers },
           { label: 'Policies', href: '/pages', icon: ScrollText },
           { label: 'Blog & News', href: '/blogs', icon: Newspaper },
           { label: 'Notices', href: '/announcements', icon: Megaphone },
@@ -201,25 +194,7 @@ function buildNavForUser(
     return sections;
   }
 
-  // 4. LEGACY PUBLISHING STAFF (Permission-filtered, NO Super Admin Main Website CMS mutating links)
-  if (isLegacyStaff) {
-    const ops: NavItem[] = [{ label: 'Home', href: '/', icon: LayoutDashboard, exact: true }];
-    if (hasPermission(PERMISSIONS.JOURNALS_MANAGE)) ops.push({ label: 'Journals', href: '/journals', icon: Library });
-    if (hasPermission(PERMISSIONS.VOLUMES_MANAGE)) ops.push({ label: 'Volumes', href: '/volumes', icon: BookCopy });
-    if (hasPermission(PERMISSIONS.ISSUES_MANAGE)) ops.push({ label: 'Issues', href: '/issues', icon: BookOpen });
-    if (hasPermission(PERMISSIONS.ARTICLES_MANAGE)) ops.push({ label: 'Articles', href: '/articles', icon: FileText });
-    if (hasPermission(PERMISSIONS.EDITORIAL_MANAGE)) ops.push({ label: 'Team', href: '/editorial-board', icon: Users });
-    if (hasPermission(PERMISSIONS.SPECIAL_ISSUES_MANAGE)) ops.push({ label: 'Special Issues', href: '/special-issues', icon: Sparkles });
-    if (hasPermission(PERMISSIONS.CALLS_MANAGE)) ops.push({ label: 'Calls for Papers', href: '/calls-for-papers', icon: CalendarClock });
-    if (hasPermission(PERMISSIONS.MEDIA_MANAGE)) ops.push({ label: 'Files & Images', href: '/media', icon: FolderOpen });
-    if (hasPermission(PERMISSIONS.AUDIT_READ)) ops.push({ label: 'History', href: '/audit-logs', icon: Shield });
-    return [
-      { key: 'staff-ops', heading: 'Publishing', items: ops },
-      { key: 'acc', heading: 'Account', items: [{ label: 'My Account', href: '/account', icon: Settings }] },
-    ];
-  }
-
-  // 5. REVIEWER & / OR AUTHOR (Strictly isolated)
+  // 4. REVIEWER & / OR AUTHOR (Strictly isolated)
   const isolated: NavSection[] = [];
   if (isReviewer) {
     isolated.push({
@@ -408,7 +383,7 @@ export function DashboardShell({
       }
       return true;
     }
-    if (item.exact || clean === '/') {
+    if (item.exact) {
       return pathname === clean && (!currentSearch || currentSearch === '?');
     }
     if (pathname === clean) {
@@ -430,7 +405,7 @@ export function DashboardShell({
       <div className="flex h-full flex-col bg-navy-950 text-slate-200">
         {/* Brand header */}
         <div className={`flex items-center border-b border-slate-800/80 py-4 ${narrow ? 'justify-center px-2' : 'justify-between px-4'}`}>
-          <Link href={user.roles.includes('SUPER_ADMIN') ? '/platform-admin' : user.roles.includes('CHIEF_EDITOR') ? '/editorial' : '/'} className="flex items-center gap-2.5 min-w-0">
+          <Link href={getHomeForSession(user.roles, portalMode)} className="flex items-center gap-2.5 min-w-0">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-gold-500/20 text-xs font-extrabold text-gold-400 ring-1 ring-gold-500/40">
               X
             </span>

@@ -113,24 +113,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (devBypass) {
       const home = getPortalHome(portalMode, getActiveDevRole());
-      if (isLoginEntryRoute(pathname)) {
+      if (pathname === '/' || isLoginEntryRoute(pathname)) {
         router.replace(home);
         return;
       }
-      if (portalMode !== 'unified') {
-        if (pathname === '/' && portalMode === 'admin') {
-          router.replace('/platform-admin');
-          return;
-        }
-        if (pathname === '/' && (portalMode === 'editorial' || portalMode === 'reviewer')) {
-          router.replace(home);
-          return;
-        }
-        if (!isPathAllowedForPortal(pathname, portalMode)) {
-          router.replace(home);
-          return;
-        }
-      }
+      if (!isPathAllowedForPortal(pathname, portalMode)) router.replace(home);
       return;
     }
 
