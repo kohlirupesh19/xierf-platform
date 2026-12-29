@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertPublishOnly, substantiveChanges } from './approval-snapshot';
+import { assertPublishOnly, substantiveChanges, wasEditedSince } from './approval-snapshot';
 import { DECISION_PRECONDITIONS } from './supervisory.service';
 
 test('an edit after approval is detected, workflow changes are not', () => {
@@ -14,6 +14,15 @@ test('an edit after approval is detected, workflow changes are not', () => {
 
 test('fields added to snapshots later do not invalidate older approvals', () => {
   assert.deepEqual(substantiveChanges('ISSUE', { title: 'A' }, { title: 'A', coverImageId: 'new' }), []);
+});
+
+test('any edit may be the correction of a sent-back record, a status change is not', () => {
+  const sentBack = { title: 'A', status: 'DRAFT', publicationDate: null, articleCount: 1, editorSubmittedChanges: 'x' };
+  assert.equal(wasEditedSince(sentBack, { title: 'A', status: 'ACTIVE', publicationDate: null, articleCount: 1 }), false);
+  assert.equal(wasEditedSince(sentBack, { title: 'A', coverImageId: 'field added to snapshots later' }), false);
+  assert.equal(wasEditedSince(sentBack, { title: 'B' }), true);
+  assert.equal(wasEditedSince(sentBack, { title: 'A', publicationDate: '2026-12-29' }), true);
+  assert.equal(wasEditedSince(sentBack, { title: 'A', articleCount: 2 }), true);
 });
 
 test('publishing may not smuggle in unreviewed edits', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   BookCopy,
   BookOpen,
@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { KpiCard } from '@/components/AnalyticsCharts';
+import { VolumeRefusal } from '@/components/VolumeRefusal';
 import { API_URL, apiRequest, ApiError, formatDateOnly } from '@/lib/api';
+import { describeApproval, type VolumeApproval } from '@/lib/volume-bundle';
 
 interface ApprovalMeta {
   id: string;
@@ -198,7 +200,7 @@ export default function PublicationsReviewPage() {
   const [changesReason, setChangesReason] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -254,7 +256,9 @@ export default function PublicationsReviewPage() {
         await viewArticle(resourceId);
       }
     } catch (err) {
+      // The message is at the top, and the button may be far down a long list.
       setError(err instanceof ApiError ? err.message : 'Approval failed.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setBusy(false);
     }
@@ -265,19 +269,15 @@ export default function PublicationsReviewPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await apiRequest<{ approvedIssues: number; approvedArticles: number }>(
-        '/supervisory/publications/approve-volume',
-        {
-          method: 'POST',
-          body: JSON.stringify({ volumeId: volume.id }),
-        },
-      );
-      setNotice(
-        `Approved ${journalAcronym} Volume ${volume.volumeNumber} together with ${res.approvedIssues} issue(s) and ${res.approvedArticles} article(s)!`,
-      );
+      const res = await apiRequest<VolumeApproval>('/supervisory/publications/approve-volume', {
+        method: 'POST',
+        body: JSON.stringify({ volumeId: volume.id }),
+      });
+      setNotice(describeApproval(`${journalAcronym} Volume ${volume.volumeNumber}`, res));
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Volume approval failed.');
+      setError(<VolumeRefusal error={err} fallback="Volume approval failed." />);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setBusy(false);
     }
@@ -315,7 +315,8 @@ export default function PublicationsReviewPage() {
       title="Volumes, Issues & Articles"
       breadcrumb="Open every volume, issue & article · Approve before publishing"
     >
-      {error && <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+      {/* The open article covers this place and shows the message itself. */}
+      {error && !openArticle && <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
       {notice && <div role="status" className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</div>}
 
       <div className="mb-4 rounded-md border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
@@ -809,6 +810,7 @@ export default function PublicationsReviewPage() {
               </div>
             </div>
 
+            {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
             <div className="flex flex-wrap justify-end gap-2 border-t border-border-hairline pt-3">
               <button type="button" onClick={() => setOpenArticle(null)} className="rounded border border-border-hairline px-3 py-1.5 font-semibold">Close</button>
               <button

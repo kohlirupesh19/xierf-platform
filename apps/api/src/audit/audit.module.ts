@@ -15,6 +15,20 @@ export interface AuditLogInput {
   metadata?: Record<string, unknown>;
 }
 
+function toAuditRow(input: AuditLogInput): Prisma.AuditLogCreateManyInput {
+  return {
+    actorId: input.actorId ?? null,
+    actorEmail: input.actorEmail ?? null,
+    action: input.action,
+    resourceType: input.resourceType,
+    resourceId: input.resourceId ?? null,
+    outcome: input.outcome ?? 'SUCCESS',
+    ipAddress: input.ipAddress ?? null,
+    userAgent: input.userAgent?.slice(0, 400) ?? null,
+    metadata: redactSensitiveMetadata(input.metadata ?? {}) as Prisma.InputJsonValue,
+  };
+}
+
 @Injectable()
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
@@ -23,22 +37,15 @@ export class AuditService {
 
   async log(input: AuditLogInput): Promise<void> {
     try {
-      await this.prisma.auditLog.create({
-        data: {
-          actorId: input.actorId ?? null,
-          actorEmail: input.actorEmail ?? null,
-          action: input.action,
-          resourceType: input.resourceType,
-          resourceId: input.resourceId ?? null,
-          outcome: input.outcome ?? 'SUCCESS',
-          ipAddress: input.ipAddress ?? null,
-          userAgent: input.userAgent?.slice(0, 400) ?? null,
-          metadata: redactSensitiveMetadata(input.metadata ?? {}) as Prisma.InputJsonValue,
-        },
-      });
+      await this.prisma.auditLog.create({ data: toAuditRow(input) });
     } catch (err) {
       this.logger.error(`Failed to persist audit log for ${input.action}: ${(err as Error).message}`);
     }
+  }
+
+  /** Stores the entries in the caller's transaction, so a failure here also undoes the audited change. */
+  async logManyInTransaction(tx: Prisma.TransactionClient, inputs: AuditLogInput[]): Promise<void> {
+    await tx.auditLog.createMany({ data: inputs.map(toAuditRow) });
   }
 }
 
